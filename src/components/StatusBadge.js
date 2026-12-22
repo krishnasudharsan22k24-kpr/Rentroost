@@ -1,0 +1,77 @@
+import { StyleSheet, Text, View } from 'react-native';
+import { RADIUS, SPACING, getStatusBadgeTokens } from '../styles/theme';
+
+const STATUS_MAP = {
+  paid: { label: 'Paid', variant: 'success' },
+  pending: { label: 'Pending', variant: 'warning' },
+  overdue: { label: 'Overdue', variant: 'error' },
+  occupied: { label: 'Occupied', variant: 'emerald' },
+  vacant: { label: 'Vacant', variant: 'warning' },
+  completed: { label: 'Completed', variant: 'success' },
+  'in progress': { label: 'In Progress', variant: 'primary' },
+  in_progress: { label: 'In Progress', variant: 'primary' },
+  active: { label: 'Active', variant: 'emerald' },
+  inactive: { label: 'Inactive', variant: 'neutral' },
+};
+
+/**
+ * Semantic status pill supporting payment, occupancy, maintenance, and lease states.
+ */
+export default function StatusBadge({
+  status = 'Active',
+  label,
+  showDot = true,
+  size = 'md',
+  style,
+}) {
+  const normalizedKey = String(status || '').trim().toLowerCase();
+  const matched = STATUS_MAP[normalizedKey] || {
+    label: status || 'Unknown',
+    variant: 'neutral',
+  };
+
+  const displayLabel = label || matched.label;
+  const tokens = getStatusBadgeTokens(matched.variant);
+  const isSmall = size === 'sm';
+
+  return (
+    <View
+      style={[
+        tokens.container,
+        isSmall ? styles.smallContainer : null,
+        style,
+      ]}
+      accessibilityRole="text"
+      accessibilityLabel={`Status: ${displayLabel}`}
+    >
+      {showDot ? (
+        <View
+          style={[
+            styles.dot,
+            { backgroundColor: tokens.text.color },
+          ]}
+        />
+      ) : null}
+      <Text style={[tokens.text, isSmall ? styles.smallText : null]}>
+        {displayLabel}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: RADIUS.pill,
+    marginRight: SPACING.XS + 2,
+  },
+  smallContainer: {
+    paddingHorizontal: SPACING.SM,
+    paddingVertical: 2,
+  },
+  smallText: {
+    fontSize: 9,
+    lineHeight: 12,
+  },
+});
