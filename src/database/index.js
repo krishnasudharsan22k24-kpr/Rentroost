@@ -22,3 +22,4 @@ export {
   updateRecord,
 } from './databaseOperations';
 export { ALL_TABLES, MIGRATIONS, TABLE_NAMES } from './schema';
+export * from './repositories';

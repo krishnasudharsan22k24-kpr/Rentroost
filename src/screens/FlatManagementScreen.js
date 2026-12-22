@@ -1,14 +1,29 @@
-import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  ConfirmationDialog,
   CustomButton,
   EmptyState,
   Header,
+  LoadingIndicator,
   SearchBar,
   SectionHeader,
   StatusBadge,
 } from '../components';
+import {
+  deleteFlat,
+  getFlatStatistics,
+  getPropertyById,
+  searchFlats,
+} from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 import { formatINR } from '../utils/formatters';
@@ -16,7 +31,8 @@ import { formatINR } from '../utils/formatters';
 const FILTER_OPTIONS = ['All', 'Occupied', 'Vacant'];
 
 /**
- * Displays and filters flats belonging to a selected property.
+ * SQLite-backed flat management screen for a selected property.
+ * Supports search, occupancy filtering, capacity overview, Add, Edit, and safe Delete.
  */
 export default function FlatManagementScreen({
   navigation,
@@ -24,44 +40,173 @@ export default function FlatManagementScreen({
   property: propItem,
   flats: propFlats,
 }) {
-  const property = propItem || route?.params?.property || { name: 'Selected Property' };
+  const isControlledFlats = Array.isArray(propFlats);
+  const initialProperty = propItem || route?.params?.property || null;
+  const propertyId = route?.params?.propertyId || initialProperty?.id || '';
+
+  const [propertyRecord, setPropertyRecord] = useState(
+    initialProperty || { id: propertyId, name: 'Selected Property', totalFlats: 0 }
+  );
+  const [flatsList, setFlatsList] = useState(isControlledFlats ? propFlats : []);
+  const [flatStats, setFlatStats] = useState({
+    totalFlats: isControlledFlats ? propFlats.length : 0,
+    occupiedFlats: 0,
+    vacantFlats: 0,
+    expectedMonthlyRent: 0,
+  });
+
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
+  const [loading, setLoading] = useState(!isControlledFlats && Boolean(propertyId));
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  const flatsList = useMemo(() => {
-    if (Array.isArray(propFlats)) return propFlats;
-    if (Array.isArray(route?.params?.flats)) return route.params.flats;
-    return [];
-  }, [propFlats, route?.params?.flats]);
+  const [flatPendingDelete, setFlatPendingDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredFlats = useMemo(() => {
-    return flatsList.filter((flat) => {
-      const status = String(flat.status || (flat.tenantName ? 'Occupied' : 'Vacant'));
-      const matchesFilter =
-        activeFilter === 'All' ||
-        status.toLowerCase() === activeFilter.toLowerCase();
-      if (!matchesFilter) return false;
+  const requestSeqRef = useRef(0);
+  const hasLoadedRef = useRef(false);
+  const filtersRef = useRef({ searchQuery, activeFilter });
+  filtersRef.current = { searchQuery, activeFilter };
 
-      if (!normalizedQuery) return true;
-      return [
-        flat.flatNumber,
-        flat.floorNumber !== undefined ? `floor ${flat.floorNumber}` : '',
-        flat.tenantName,
-      ]
-        .filter(Boolean)
-        .some((field) => String(field).toLowerCase().includes(normalizedQuery));
+  const loadFlats = useCallback(
+    async (
+      queryText = filtersRef.current.searchQuery,
+      statusFilter = filtersRef.current.activeFilter,
+      { isRefresh = false } = {}
+    ) => {
+      if (isControlledFlats) {
+        const q = String(queryText || '').trim().toLowerCase();
+        const filtered = propFlats.filter((flat) => {
+          const st = String(flat.status || (flat.tenantName ? 'Occupied' : 'Vacant'));
+          const matchesFilter =
+            statusFilter === 'All' || st.toLowerCase() === statusFilter.toLowerCase();
+          if (!matchesFilter) return false;
+          if (!q) return true;
+          return [
+            flat.flatNumber,
+            flat.floorNumber !== undefined ? `floor ${flat.floorNumber}` : '',
+            flat.tenantName,
+          ]
+            .filter(Boolean)
+            .some((field) => String(field).toLowerCase().includes(q));
+        });
+        setFlatsList(filtered);
+        setLoading(false);
+        return;
+      }
+
+      if (!propertyId) {
+        setLoading(false);
+        setErrorMessage('Property ID is required to manage flats.');
+        return;
+      }
+
+      const seq = ++requestSeqRef.current;
+      if (isRefresh) {
+        setRefreshing(true);
+      } else if (!hasLoadedRef.current) {
+        setLoading(true);
+      }
+      setErrorMessage('');
+
+      try {
+        const [propRow, matchedFlats, stats] = await Promise.all([
+          getPropertyById(propertyId),
+          searchFlats({
+            query: queryText,
+            propertyId,
+            status: statusFilter,
+          }),
+          getFlatStatistics(propertyId),
+        ]);
+
+        if (seq !== requestSeqRef.current) return;
+
+        if (propRow) {
+          setPropertyRecord(propRow);
+        }
+        setFlatsList(matchedFlats);
+        setFlatStats(stats);
+        hasLoadedRef.current = true;
+      } catch (error) {
+        if (seq === requestSeqRef.current) {
+          setErrorMessage(error?.message || 'Unable to load flats from SQLite database.');
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [isControlledFlats, propFlats, propertyId]
+  );
+
+  const incomingSuccess = route?.params?.successMessage;
+  useEffect(() => {
+    if (incomingSuccess) {
+      setFeedbackMessage(incomingSuccess);
+      navigation?.setParams?.({ successMessage: undefined });
+    }
+  }, [incomingSuccess, navigation]);
+
+  useEffect(() => {
+    loadFlats(searchQuery, activeFilter);
+  }, [searchQuery, activeFilter, loadFlats]);
+
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function') {
+      return undefined;
+    }
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadFlats(filtersRef.current.searchQuery, filtersRef.current.activeFilter);
     });
-  }, [flatsList, activeFilter, normalizedQuery]);
+    return unsubscribe;
+  }, [navigation, loadFlats]);
 
   const handleBack = () => {
+    if (deleting) return;
     if (navigation && typeof navigation.goBack === 'function') {
       navigation.goBack();
     }
   };
 
   const handleAddFlat = () => {
-    navigation?.navigate(STACK_ROUTES.ADD_FLAT, { property });
+    navigation?.navigate(STACK_ROUTES.ADD_FLAT, {
+      propertyId: propertyRecord?.id || propertyId,
+      property: propertyRecord,
+    });
+  };
+
+  const handleEditFlat = (flat) => {
+    navigation?.navigate(STACK_ROUTES.EDIT_FLAT, {
+      flatId: flat.id,
+      flat,
+      property: propertyRecord,
+    });
+  };
+
+  const handleConfirmDeleteFlat = async () => {
+    if (!flatPendingDelete?.id || deleting) return;
+    setDeleting(true);
+    setErrorMessage('');
+
+    const targetFlatNumber = flatPendingDelete.flatNumber;
+    const targetId = flatPendingDelete.id;
+
+    try {
+      await deleteFlat(targetId);
+      setFlatPendingDelete(null);
+      setFeedbackMessage(`Flat "${targetFlatNumber}" deleted successfully.`);
+      await loadFlats(searchQuery, activeFilter);
+    } catch (error) {
+      setFlatPendingDelete(null);
+      setErrorMessage(error?.message || 'Unable to delete flat safely.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleResetFilters = () => {
@@ -69,11 +214,19 @@ export default function FlatManagementScreen({
     setActiveFilter('All');
   };
 
+  const totalRegistered = isControlledFlats ? flatsList.length : flatStats.totalFlats;
+  const configuredCapacity = Math.max(0, Number(propertyRecord?.totalFlats) || 0);
+  const isAtCapacity =
+    !isControlledFlats &&
+    configuredCapacity > 0 &&
+    totalRegistered >= configuredCapacity;
+  const hasFiltersActive = Boolean(searchQuery.trim()) || activeFilter !== 'All';
+
   return (
     <View style={styles.screen}>
       <Header
         title="Manage Flats"
-        subtitle={property.name || 'Property Units'}
+        subtitle={propertyRecord?.name || 'Property Units'}
         showBack
         onBackPress={handleBack}
         rightAction={
@@ -95,7 +248,77 @@ export default function FlatManagementScreen({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadFlats(searchQuery, activeFilter, { isRefresh: true })}
+            colors={[COLORS.primaryNavy]}
+            tintColor={COLORS.primaryNavy}
+          />
+        }
       >
+        {feedbackMessage ? (
+          <View style={styles.successBanner} accessibilityRole="text">
+            <Ionicons
+              name="checkmark-circle-outline"
+              size={18}
+              color={COLORS.success}
+              style={styles.bannerIcon}
+            />
+            <Text style={styles.successText}>{feedbackMessage}</Text>
+            <TouchableOpacity
+              onPress={() => setFeedbackMessage('')}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss notification"
+            >
+              <Text style={styles.dismissText}>Dismiss</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {errorMessage ? (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Ionicons
+              name="alert-circle-outline"
+              size={18}
+              color={COLORS.error}
+              style={styles.bannerIcon}
+            />
+            <Text style={styles.errorText}>{errorMessage}</Text>
+            <TouchableOpacity
+              onPress={() => setErrorMessage('')}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss error"
+            >
+              <Text style={styles.errorDismiss}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {!isControlledFlats && propertyId ? (
+          <View style={styles.capacityCard}>
+            <View style={styles.capacityRow}>
+              <Text style={styles.capacityLabel}>Registered Flats</Text>
+              <Text style={styles.capacityValue}>
+                {totalRegistered} / {configuredCapacity}
+              </Text>
+            </View>
+            <View style={styles.capacityRow}>
+              <Text style={styles.capacityMeta}>
+                {flatStats.occupiedFlats} Occupied • {flatStats.vacantFlats} Vacant
+              </Text>
+              <Text style={styles.capacityRent}>
+                {formatINR(flatStats.expectedMonthlyRent)}/mo
+              </Text>
+            </View>
+            {isAtCapacity ? (
+              <Text style={styles.capacityLimitNote}>
+                Configured capacity reached. Edit property details to increase Total Flats.
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
         <SearchBar
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -131,9 +354,15 @@ export default function FlatManagementScreen({
         </View>
 
         <CustomButton
-          title="Add Flat"
-          variant="primary"
-          leftIcon={<Ionicons name="add-outline" size={20} color={COLORS.white} />}
+          title={isAtCapacity ? 'Add Flat (Capacity Full)' : 'Add Flat'}
+          variant={isAtCapacity ? 'outlined' : 'primary'}
+          leftIcon={
+            <Ionicons
+              name="add-outline"
+              size={20}
+              color={isAtCapacity ? COLORS.primaryNavy : COLORS.white}
+            />
+          }
           onPress={handleAddFlat}
           fullWidth
           style={styles.addFlatButton}
@@ -141,17 +370,25 @@ export default function FlatManagementScreen({
 
         <SectionHeader
           title="Flats List"
-          subtitle={`${filteredFlats.length} ${filteredFlats.length === 1 ? 'flat' : 'flats'}`}
+          subtitle={`${flatsList.length} ${flatsList.length === 1 ? 'flat' : 'flats'}`}
         />
 
-        {filteredFlats.length > 0 ? (
-          filteredFlats.map((flat, index) => {
+        {loading ? (
+          <LoadingIndicator message="Loading saved flats..." />
+        ) : flatsList.length > 0 ? (
+          flatsList.map((flat, index) => {
             const occupancyStatus =
               flat.status || (flat.tenantName ? 'Occupied' : 'Vacant');
             const floorText =
               Number(flat.floorNumber) === 0
                 ? 'Ground Floor'
                 : `Floor ${flat.floorNumber ?? '—'}`;
+            const unitSpec = [
+              flat.bedrooms !== undefined ? `${flat.bedrooms} BHK` : null,
+              flat.bathrooms !== undefined ? `${flat.bathrooms} Bath` : null,
+            ]
+              .filter(Boolean)
+              .join(' • ');
 
             return (
               <View key={flat.id || `flat-${index}`} style={styles.flatCard}>
@@ -162,7 +399,9 @@ export default function FlatManagementScreen({
                     </View>
                     <View style={styles.flatTitleWrap}>
                       <Text style={styles.flatNumber}>Flat {flat.flatNumber}</Text>
-                      <Text style={styles.floorLabel}>{floorText}</Text>
+                      <Text style={styles.floorLabel}>
+                        {unitSpec ? `${floorText} • ${unitSpec}` : floorText}
+                      </Text>
                     </View>
                   </View>
 
@@ -184,14 +423,48 @@ export default function FlatManagementScreen({
                     </Text>
                   </View>
                 </View>
+
+                {flat.description ? (
+                  <Text style={styles.flatDescription} numberOfLines={2}>
+                    {flat.description}
+                  </Text>
+                ) : null}
+
+                {flat.id ? (
+                  <View style={styles.flatActionsRow}>
+                    <CustomButton
+                      title="Edit Flat"
+                      variant="outlined"
+                      leftIcon={
+                        <Ionicons
+                          name="create-outline"
+                          size={16}
+                          color={COLORS.primaryNavy}
+                        />
+                      }
+                      onPress={() => handleEditFlat(flat)}
+                      style={styles.flatEditButton}
+                      textStyle={styles.flatActionText}
+                    />
+                    <TouchableOpacity
+                      style={styles.flatDeleteButton}
+                      onPress={() => setFlatPendingDelete(flat)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete Flat ${flat.flatNumber}`}
+                    >
+                      <Ionicons name="trash-outline" size={18} color={COLORS.error} />
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
               </View>
             );
           })
-        ) : flatsList.length === 0 ? (
+        ) : totalRegistered === 0 && !hasFiltersActive ? (
           <EmptyState
             iconName="layers-outline"
             title="No flats added yet"
-            description={`Flats for "${property.name}" will appear here once SQLite persistence is connected in Modules 10–11.`}
+            description={`No flat units are saved for "${propertyRecord?.name || 'this property'}" yet. Add your first flat to configure rent and rooms.`}
             actionLabel="Add Flat"
             onActionPress={handleAddFlat}
           />
@@ -205,6 +478,22 @@ export default function FlatManagementScreen({
           />
         )}
       </ScrollView>
+
+      <ConfirmationDialog
+        visible={Boolean(flatPendingDelete)}
+        title="Delete Flat?"
+        description={
+          flatPendingDelete
+            ? `Are you sure you want to delete Flat "${flatPendingDelete.flatNumber}"? Occupied flats or units linked to agreements or payments cannot be deleted.`
+            : ''
+        }
+        cancelText="Cancel"
+        confirmText="Delete Flat"
+        confirmVariant="danger"
+        loading={deleting}
+        onCancel={() => !deleting && setFlatPendingDelete(null)}
+        onConfirm={handleConfirmDeleteFlat}
+      />
     </View>
   );
 }
@@ -233,6 +522,92 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontWeight: '700',
     marginLeft: 2,
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.successSoft,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.success,
+    padding: SPACING.MD,
+    marginBottom: SPACING.MD,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.errorSoft,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+    padding: SPACING.MD,
+    marginBottom: SPACING.MD,
+  },
+  bannerIcon: {
+    marginRight: SPACING.SM,
+  },
+  successText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryText,
+    fontWeight: '600',
+    flex: 1,
+  },
+  errorText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '600',
+    flex: 1,
+  },
+  dismissText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.success,
+    fontWeight: '700',
+    marginLeft: SPACING.SM,
+  },
+  errorDismiss: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '700',
+    marginLeft: SPACING.SM,
+  },
+  capacityCard: {
+    ...COMPONENT_STYLES.whiteCard,
+    backgroundColor: COLORS.primaryNavySoft,
+    borderColor: COLORS.border,
+    padding: SPACING.MD,
+    marginBottom: SPACING.MD,
+  },
+  capacityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  capacityLabel: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryNavy,
+    fontWeight: '700',
+  },
+  capacityValue: {
+    ...TYPOGRAPHY.cardTitle,
+    fontSize: 15,
+    color: COLORS.primaryNavy,
+  },
+  capacityMeta: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+  },
+  capacityRent: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryEmerald,
+    fontWeight: '700',
+  },
+  capacityLimitNote: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.warning,
+    fontWeight: '600',
+    marginTop: SPACING.XS,
   },
   searchSpacing: {
     marginBottom: SPACING.MD,
@@ -332,5 +707,34 @@ const styles = StyleSheet.create({
   rentAmount: {
     ...TYPOGRAPHY.financialCompact,
     color: COLORS.primaryNavy,
+  },
+  flatDescription: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+    marginTop: SPACING.SM,
+  },
+  flatActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.SM,
+    marginTop: SPACING.MD,
+  },
+  flatEditButton: {
+    flex: 1,
+    minHeight: 40,
+    paddingVertical: SPACING.SM,
+  },
+  flatActionText: {
+    fontSize: 13,
+  },
+  flatDeleteButton: {
+    width: 42,
+    height: 40,
+    borderRadius: RADIUS.button,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+    backgroundColor: COLORS.errorSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

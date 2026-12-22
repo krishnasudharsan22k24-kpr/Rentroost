@@ -17,6 +17,7 @@ export const STACK_ROUTES = {
   EDIT_PROPERTY: 'EditProperty',
   FLAT_MANAGEMENT: 'FlatManagement',
   ADD_FLAT: 'AddFlat',
+  EDIT_FLAT: 'EditFlat',
   TENANT_DETAILS: 'TenantDetails',
   ADD_TENANT: 'AddTenant',
   EDIT_TENANT: 'EditTenant',

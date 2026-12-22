@@ -6,6 +6,7 @@ export { default as DashboardCard } from './DashboardCard';
 export { default as EmptyState } from './EmptyState';
 export { default as ErrorBoundary } from './ErrorBoundary';
 export { default as FilterChipRow } from './FilterChipRow';
+export { default as FlatForm } from './FlatForm';
 export { default as Header } from './Header';
 export { default as InfoCard } from './InfoCard';
 export { default as LoadingIndicator } from './LoadingIndicator';

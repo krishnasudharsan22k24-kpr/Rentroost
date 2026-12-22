@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -10,6 +10,7 @@ import {
   StatusBadge,
 } from '../components';
 import { APP_DISPLAY_NAME, CURRENCY } from '../constants/appConfig';
+import { getPropertyStatistics } from '../database';
 import { STACK_ROUTES, TAB_ROUTES } from '../navigation/routes';
 import {
   COLORS,
@@ -37,17 +38,76 @@ const BAR_TRACK_HEIGHT = 96;
  */
 export default function DashboardScreen({ navigation, dashboardData }) {
   const [showRemindersNotice, setShowRemindersNotice] = useState(false);
+  const [propertySummary, setPropertySummary] = useState({
+    totalProperties: 0,
+    totalFlats: 0,
+    occupiedFlats: 0,
+    vacantFlats: 0,
+    occupancyPercentage: 0,
+  });
 
   const today = useMemo(() => new Date(), []);
   const currentDateLabel = useMemo(() => formatFullDate(today), [today]);
   const currentMonthLabel = useMemo(() => formatMonthYear(today), [today]);
 
-  const data = useMemo(
-    () => dashboardData || createEmptyDashboardData(today),
-    [dashboardData, today]
-  );
+  const loadPropertySummary = useCallback(async () => {
+    if (dashboardData) return;
+    try {
+      const summary = await getPropertyStatistics();
+      setPropertySummary({
+        totalProperties: summary.totalProperties,
+        totalFlats: summary.totalFlats,
+        occupiedFlats: summary.occupiedFlats,
+        vacantFlats: summary.vacantFlats,
+        occupancyPercentage: summary.occupancyPercentage,
+      });
+    } catch {
+      // Preserve zero-state property summary gracefully if read fails
+    }
+  }, [dashboardData]);
+
+  useEffect(() => {
+    loadPropertySummary();
+  }, [loadPropertySummary]);
+
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function') {
+      return undefined;
+    }
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadPropertySummary();
+    });
+    return unsubscribe;
+  }, [navigation, loadPropertySummary]);
+
+  const data = useMemo(() => {
+    if (dashboardData) {
+      return dashboardData;
+    }
+    const emptyBase = createEmptyDashboardData(today);
+    return {
+      ...emptyBase,
+      stats: {
+        ...emptyBase.stats,
+        totalProperties: propertySummary.totalProperties,
+        totalFlats: propertySummary.totalFlats,
+        occupiedFlats: propertySummary.occupiedFlats,
+        vacantFlats: propertySummary.vacantFlats,
+      },
+    };
+  }, [dashboardData, today, propertySummary]);
 
   const { stats, upcomingPayments, recentTransactions, monthlyCollections } = data;
+  const totalFlatsCount = Math.max(0, Number(stats.totalFlats) || 0);
+  const occupiedFlatsCount = Math.max(0, Number(stats.occupiedFlats) || 0);
+  const vacantFlatsCount =
+    stats.vacantFlats !== undefined
+      ? Math.max(0, Number(stats.vacantFlats) || 0)
+      : Math.max(0, totalFlatsCount - occupiedFlatsCount);
+  const unitOccupancyPercent =
+    totalFlatsCount > 0
+      ? Math.round((occupiedFlatsCount / totalFlatsCount) * 100)
+      : 0;
   const collectionPercent = calculateCollectionRate(stats.collectedRent, stats.expectedRent);
   const maxChartAmount = monthlyCollections.reduce(
     (max, item) => (item.amount > max ? item.amount : max),
@@ -161,7 +221,11 @@ export default function DashboardScreen({ navigation, dashboardData }) {
           <DashboardCard
             title="Total Properties"
             value={String(stats.totalProperties)}
-            subtitle="Buildings added"
+            subtitle={
+              totalFlatsCount > 0
+                ? `${totalFlatsCount} total ${totalFlatsCount === 1 ? 'flat' : 'flats'}`
+                : 'Buildings added'
+            }
             iconName="business-outline"
             iconColor={COLORS.primaryNavy}
             iconBackgroundColor={COLORS.primaryNavySoft}
@@ -213,6 +277,49 @@ export default function DashboardScreen({ navigation, dashboardData }) {
           accentColor={COLORS.warning}
           onPress={() => goTo(TAB_ROUTES.PAYMENTS)}
         />
+
+        {/* Unit Occupancy Snapshot (Properties & Flats from SQLite) */}
+        <TouchableOpacity
+          style={styles.unitCard}
+          onPress={() => goTo(TAB_ROUTES.PROPERTIES)}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel={`Unit occupancy: ${totalFlatsCount} total flats, ${occupiedFlatsCount} occupied flats, ${vacantFlatsCount} vacant flats`}
+        >
+          <View style={styles.unitHeaderRow}>
+            <View style={styles.unitTitleRow}>
+              <Ionicons
+                name="layers-outline"
+                size={16}
+                color={COLORS.primaryNavy}
+                style={styles.unitIcon}
+              />
+              <Text style={styles.unitTitle}>Units & Occupancy</Text>
+            </View>
+            <Text style={styles.unitPercentText}>{unitOccupancyPercent}% occupied</Text>
+          </View>
+
+          <View style={styles.unitStatsRow}>
+            <View style={styles.breakdownItem}>
+              <Text style={styles.breakdownLabel}>Total Flats</Text>
+              <Text style={styles.breakdownAmount}>{totalFlatsCount}</Text>
+            </View>
+            <View style={styles.breakdownDivider} />
+            <View style={styles.breakdownItem}>
+              <Text style={styles.breakdownLabel}>Occupied Flats</Text>
+              <Text style={[styles.breakdownAmount, styles.collectedText]}>
+                {occupiedFlatsCount}
+              </Text>
+            </View>
+            <View style={styles.breakdownDivider} />
+            <View style={styles.breakdownItem}>
+              <Text style={styles.breakdownLabel}>Vacant Flats</Text>
+              <Text style={[styles.breakdownAmount, styles.pendingText]}>
+                {vacantFlatsCount}
+              </Text>
+            </View>
+          </View>
+        </TouchableOpacity>
 
         {/* SECTION 3: RENT COLLECTION OVERVIEW */}
         <SectionHeader
@@ -584,6 +691,42 @@ const styles = StyleSheet.create({
   },
   gridCard: {
     flex: 1,
+  },
+  unitCard: {
+    ...COMPONENT_STYLES.whiteCard,
+    marginBottom: SPACING.XXL,
+  },
+  unitHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.MD,
+  },
+  unitTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  unitIcon: {
+    marginRight: SPACING.XS + 2,
+  },
+  unitTitle: {
+    ...TYPOGRAPHY.cardTitle,
+    fontSize: 14,
+    color: COLORS.primaryNavy,
+  },
+  unitPercentText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryEmerald,
+    fontWeight: '700',
+  },
+  unitStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: RADIUS.md,
+    paddingVertical: SPACING.MD,
+    paddingHorizontal: SPACING.SM,
   },
   card: {
     ...COMPONENT_STYLES.whiteCard,

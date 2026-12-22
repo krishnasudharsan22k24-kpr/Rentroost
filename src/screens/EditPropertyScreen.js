@@ -1,19 +1,96 @@
-import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { CustomButton, Header, PropertyForm } from '../components';
-import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { EmptyState, Header, LoadingIndicator, PropertyForm } from '../components';
+import { getPropertyById, updateProperty } from '../database';
+import { STACK_ROUTES } from '../navigation/routes';
+import { COMPONENT_STYLES, SPACING } from '../styles/theme';
 
 /**
- * Property editing screen reusing PropertyForm with prefilled route/prop values.
+ * Property editing screen fetching live property data from SQLite and persisting updates.
  */
 export default function EditPropertyScreen({ navigation, route, property: propItem }) {
-  const initialProperty = propItem || route?.params?.property || {};
-  const [validatedChanges, setValidatedChanges] = useState(null);
+  const incomingProperty = propItem || route?.params?.property || null;
+  const propertyId = route?.params?.propertyId || incomingProperty?.id || '';
+
+  const [propertyRecord, setPropertyRecord] = useState(incomingProperty);
+  const [loading, setLoading] = useState(Boolean(propertyId));
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
+  const loadProperty = useCallback(async () => {
+    if (!propertyId) {
+      setLoading(false);
+      if (!incomingProperty) {
+        setLoadError('Property ID is missing.');
+      }
+      return;
+    }
+
+    setLoading(true);
+    setLoadError('');
+    try {
+      const saved = await getPropertyById(propertyId);
+      if (!saved) {
+        setPropertyRecord(null);
+        setLoadError('Property record was not found in SQLite storage.');
+        return;
+      }
+      setPropertyRecord(saved);
+    } catch (error) {
+      setLoadError(
+        error?.message || 'Unable to load property details from database.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [propertyId, incomingProperty]);
+
+  useEffect(() => {
+    loadProperty();
+  }, [loadProperty]);
 
   const handleBack = () => {
+    if (saving) return;
     if (navigation && typeof navigation.goBack === 'function') {
       navigation.goBack();
+    }
+  };
+
+  const handleSaveChanges = async (values) => {
+    if (saving || !propertyRecord?.id) return;
+    setSaving(true);
+    setSubmitError('');
+
+    try {
+      const updated = await updateProperty(propertyRecord.id, values);
+      const successMessage = `Property "${updated.name}" updated successfully.`;
+
+      const routes = navigation?.getState?.()?.routes || [];
+      const prevRoute = routes[routes.length - 2];
+
+      if (
+        prevRoute?.name === STACK_ROUTES.PROPERTY_DETAILS &&
+        typeof navigation?.navigate === 'function'
+      ) {
+        navigation.navigate({
+          name: STACK_ROUTES.PROPERTY_DETAILS,
+          params: {
+            propertyId: updated.id,
+            property: updated,
+            successMessage,
+          },
+          merge: true,
+        });
+      } else {
+        handleBack();
+      }
+    } catch (error) {
+      setSubmitError(
+        error?.message || 'Unable to save property updates in SQLite database.'
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -21,46 +98,34 @@ export default function EditPropertyScreen({ navigation, route, property: propIt
     <View style={styles.screen}>
       <Header
         title="Edit Property"
-        subtitle={initialProperty.name || 'Update Property Details'}
+        subtitle={propertyRecord?.name || 'Update Property Details'}
         showBack
         onBackPress={handleBack}
       />
 
-      {validatedChanges ? (
-        <View style={styles.noticeWrapper}>
-          <View style={styles.noticeCard}>
-            <View style={styles.noticeIconBox}>
-              <Ionicons
-                name="information-circle-outline"
-                size={22}
-                color={COLORS.primaryNavy}
-              />
-            </View>
-            <Text style={styles.noticeTitle}>Changes Validated (UI Prototype)</Text>
-            <Text style={styles.noticeBody}>
-              Updates for &quot;{validatedChanges.name}&quot; passed validation.
-              Database updates will be connected in Modules 10–11.
-            </Text>
-            <CustomButton
-              title="Continue Editing"
-              variant="outlined"
-              onPress={() => setValidatedChanges(null)}
-              fullWidth
-              style={styles.buttonGap}
-            />
-            <CustomButton
-              title="Back to Property Details"
-              variant="primary"
-              onPress={handleBack}
-              fullWidth
-            />
-          </View>
+      {loading ? (
+        <LoadingIndicator
+          fullScreen
+          message="Loading property record..."
+        />
+      ) : loadError || !propertyRecord ? (
+        <View style={styles.centerWrapper}>
+          <EmptyState
+            iconName="alert-circle-outline"
+            title="Unable to Load Property"
+            description={loadError || 'This property is no longer available.'}
+            actionLabel="Go Back"
+            onActionPress={handleBack}
+          />
         </View>
       ) : (
         <PropertyForm
-          initialValues={initialProperty}
+          key={propertyRecord.updatedAt || propertyRecord.id}
+          initialValues={propertyRecord}
           submitLabel="Save Changes"
-          onSubmit={(values) => setValidatedChanges(values)}
+          loading={saving}
+          submitError={submitError}
+          onSubmit={handleSaveChanges}
           onCancel={handleBack}
         />
       )}
@@ -72,37 +137,9 @@ const styles = StyleSheet.create({
   screen: {
     ...COMPONENT_STYLES.screenContainer,
   },
-  noticeWrapper: {
+  centerWrapper: {
     flex: 1,
     padding: SPACING.LG,
     justifyContent: 'center',
-  },
-  noticeCard: {
-    ...COMPONENT_STYLES.whiteCard,
-    padding: SPACING.XL,
-    alignItems: 'center',
-  },
-  noticeIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.primaryNavySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.MD,
-  },
-  noticeTitle: {
-    ...TYPOGRAPHY.sectionHeading,
-    color: COLORS.primaryNavy,
-    marginBottom: SPACING.SM,
-    textAlign: 'center',
-  },
-  noticeBody: {
-    ...TYPOGRAPHY.bodySecondary,
-    textAlign: 'center',
-    marginBottom: SPACING.XL,
-  },
-  buttonGap: {
-    marginBottom: SPACING.MD,
   },
 });

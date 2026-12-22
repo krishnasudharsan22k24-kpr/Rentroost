@@ -136,6 +136,9 @@ export function createEmptyDashboardData(referenceDate = new Date()) {
   return {
     stats: {
       totalProperties: 0,
+      totalFlats: 0,
+      occupiedFlats: 0,
+      vacantFlats: 0,
       activeTenants: 0,
       expectedRent: 0,
       collectedRent: 0,

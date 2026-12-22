@@ -8,6 +8,7 @@ import AddTenantScreen from '../screens/AddTenantScreen';
 import AgreementDetailsScreen from '../screens/AgreementDetailsScreen';
 import AgreementsScreen from '../screens/AgreementsScreen';
 import DepositsScreen from '../screens/DepositsScreen';
+import EditFlatScreen from '../screens/EditFlatScreen';
 import EditProfileScreen from '../screens/EditProfileScreen';
 import EditPropertyScreen from '../screens/EditPropertyScreen';
 import EditTenantScreen from '../screens/EditTenantScreen';
@@ -56,6 +57,7 @@ export default function RootStackNavigator() {
         component={FlatManagementScreen}
       />
       <Stack.Screen name={STACK_ROUTES.ADD_FLAT} component={AddFlatScreen} />
+      <Stack.Screen name={STACK_ROUTES.EDIT_FLAT} component={EditFlatScreen} />
       <Stack.Screen
         name={STACK_ROUTES.TENANT_DETAILS}
         component={TenantDetailsScreen}

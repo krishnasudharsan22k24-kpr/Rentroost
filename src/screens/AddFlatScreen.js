@@ -1,231 +1,170 @@
-import { useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { CustomButton, CustomInput, Header } from '../components';
-import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
-import { formatINR } from '../utils/formatters';
-import { validateFlatForm } from '../utils/validators';
-
-const INITIAL_FLAT_VALUES = {
-  flatNumber: '',
-  floorNumber: '',
-  monthlyRent: '',
-  bedrooms: '',
-  bathrooms: '',
-  description: '',
-};
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { EmptyState, FlatForm, Header, LoadingIndicator } from '../components';
+import { createFlat, getPropertyById } from '../database';
+import { STACK_ROUTES } from '../navigation/routes';
+import { COMPONENT_STYLES, SPACING } from '../styles/theme';
 
 /**
- * Form screen for adding a flat associated with a selected property
- * (UI validation prototype pending SQLite integration).
+ * Form screen saving a new vacant flat linked to a SQLite property record
+ * while enforcing duplicate flat checks and configured building capacity.
  */
 export default function AddFlatScreen({ navigation, route, property: propItem }) {
-  const property = propItem || route?.params?.property || { name: 'Selected Property' };
+  const initialProperty = propItem || route?.params?.property || null;
+  const propertyId = route?.params?.propertyId || initialProperty?.id || '';
 
-  const [values, setValues] = useState(INITIAL_FLAT_VALUES);
-  const [errors, setErrors] = useState({});
-  const [validatedFlat, setValidatedFlat] = useState(null);
+  const [propertyRecord, setPropertyRecord] = useState(initialProperty);
+  const [loadingProperty, setLoadingProperty] = useState(Boolean(propertyId));
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
+  const loadProperty = useCallback(async () => {
+    if (!propertyId) {
+      setLoadingProperty(false);
+      if (!initialProperty) {
+        setLoadError('Select a property before adding a flat.');
+      }
+      return;
+    }
+
+    setLoadingProperty(true);
+    setLoadError('');
+    try {
+      const saved = await getPropertyById(propertyId);
+      if (!saved) {
+        setPropertyRecord(null);
+        setLoadError('Associated property was not found in SQLite storage.');
+        return;
+      }
+      setPropertyRecord(saved);
+    } catch (error) {
+      setLoadError(
+        error?.message || 'Unable to verify property capacity in database.'
+      );
+    } finally {
+      setLoadingProperty(false);
+    }
+  }, [propertyId, initialProperty]);
+
+  useEffect(() => {
+    loadProperty();
+  }, [loadProperty]);
+
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function') {
+      return undefined;
+    }
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadProperty();
+    });
+    return unsubscribe;
+  }, [navigation, loadProperty]);
 
   const handleBack = () => {
+    if (saving) return;
     if (navigation && typeof navigation.goBack === 'function') {
       navigation.goBack();
     }
   };
 
-  const updateField = (field, nextValue) => {
-    setValues((prev) => ({ ...prev, [field]: nextValue }));
-    if (errors[field]) {
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next[field];
-        return next;
+  const handleSaveFlat = async (values) => {
+    if (saving || !propertyRecord?.id) return;
+    setSaving(true);
+    setSubmitError('');
+
+    try {
+      const savedFlat = await createFlat({
+        ...values,
+        propertyId: propertyRecord.id,
       });
+
+      const routes = navigation?.getState?.()?.routes || [];
+      const prevRoute = routes[routes.length - 2];
+      const successMessage = `Flat "${savedFlat.flatNumber}" saved successfully.`;
+
+      if (
+        prevRoute?.name === STACK_ROUTES.FLAT_MANAGEMENT &&
+        typeof navigation?.navigate === 'function'
+      ) {
+        navigation.navigate({
+          name: STACK_ROUTES.FLAT_MANAGEMENT,
+          params: {
+            propertyId: propertyRecord.id,
+            property: propertyRecord,
+            successMessage,
+          },
+          merge: true,
+        });
+      } else {
+        handleBack();
+      }
+    } catch (error) {
+      setSubmitError(error?.message || 'Unable to save flat in SQLite database.');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleSaveFlat = () => {
-    const result = validateFlatForm(values);
-    if (!result.isValid) {
-      setErrors(result.errors);
-      return;
-    }
-    setErrors({});
-    setValidatedFlat({
-      propertyId: property.id || null,
-      propertyName: property.name,
-      flatNumber: values.flatNumber.trim(),
-      floorNumber: Number(values.floorNumber),
-      monthlyRent: Number(values.monthlyRent),
-      bedrooms: Number(values.bedrooms),
-      bathrooms: Number(values.bathrooms),
-      description: values.description.trim(),
-    });
-  };
+  const registeredCount = Number(propertyRecord?.addedFlatsCount || 0);
+  const maxCapacity = Number(propertyRecord?.totalFlats ?? 0);
+  const isCapacityFull =
+    Boolean(propertyRecord?.id) &&
+    propertyRecord?.totalFlats !== undefined &&
+    registeredCount >= maxCapacity;
 
   return (
     <View style={styles.screen}>
       <Header
         title="Add Flat"
-        subtitle={property.name ? `For ${property.name}` : 'New Flat Unit'}
+        subtitle={
+          propertyRecord?.name ? `For ${propertyRecord.name}` : 'New Flat Unit'
+        }
         showBack
         onBackPress={handleBack}
       />
 
-      {validatedFlat ? (
-        <View style={styles.noticeWrapper}>
-          <View style={styles.noticeCard}>
-            <View style={styles.noticeIconBox}>
-              <Ionicons
-                name="information-circle-outline"
-                size={22}
-                color={COLORS.primaryNavy}
-              />
-            </View>
-            <Text style={styles.noticeTitle}>Flat Validated (UI Prototype)</Text>
-            <Text style={styles.noticeBody}>
-              Flat {validatedFlat.flatNumber} ({formatINR(validatedFlat.monthlyRent)}/mo)
-              for &quot;{validatedFlat.propertyName}&quot; passed validation. Database
-              persistence will be added in Modules 10–11.
-            </Text>
-
-            <CustomButton
-              title="Edit Flat Details"
-              variant="outlined"
-              onPress={() => setValidatedFlat(null)}
-              fullWidth
-              style={styles.buttonGap}
-            />
-            <CustomButton
-              title="Back to Flats"
-              variant="primary"
-              onPress={handleBack}
-              fullWidth
-            />
-          </View>
+      {loadingProperty ? (
+        <LoadingIndicator fullScreen message="Checking property flat capacity..." />
+      ) : loadError || !propertyRecord ? (
+        <View style={styles.centerWrapper}>
+          <EmptyState
+            iconName="business-outline"
+            title="Property Required"
+            description={loadError || 'Unable to load the selected property.'}
+            actionLabel="Go Back"
+            onActionPress={handleBack}
+          />
+        </View>
+      ) : isCapacityFull ? (
+        <View style={styles.centerWrapper}>
+          <EmptyState
+            iconName="layers-outline"
+            title="Flat Capacity Reached"
+            description={`"${propertyRecord.name}" currently has ${registeredCount} of ${maxCapacity} flats registered. Increase Total Flats on the property to add another unit.`}
+            actionLabel="Edit Property Capacity"
+            onActionPress={() =>
+              navigation?.navigate(STACK_ROUTES.EDIT_PROPERTY, {
+                propertyId: propertyRecord.id,
+                property: propertyRecord,
+              })
+            }
+          />
         </View>
       ) : (
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <ScrollView
-            style={styles.flex}
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-          >
-            {/* Associated Property Context */}
-            <View style={styles.propertyBanner}>
-              <View style={styles.bannerIconBox}>
-                <Ionicons name="business-outline" size={18} color={COLORS.primaryNavy} />
-              </View>
-              <View style={styles.bannerTextWrap}>
-                <Text style={styles.bannerEyebrow}>ASSOCIATED PROPERTY</Text>
-                <Text style={styles.bannerName} numberOfLines={1}>
-                  {property.name || 'Selected Property'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.card}>
-              <View style={styles.rowFields}>
-                <CustomInput
-                  label="Flat Number"
-                  required
-                  value={values.flatNumber}
-                  onChangeText={(text) => updateField('flatNumber', text)}
-                  placeholder="e.g., 101 or A-204"
-                  error={errors.flatNumber}
-                  style={styles.halfField}
-                />
-                <CustomInput
-                  label="Floor Number"
-                  required
-                  value={values.floorNumber}
-                  onChangeText={(text) =>
-                    updateField('floorNumber', text.replace(/[^0-9]/g, ''))
-                  }
-                  placeholder="0 for Ground"
-                  keyboardType="number-pad"
-                  error={errors.floorNumber}
-                  style={styles.halfField}
-                />
-              </View>
-
-              <CustomInput
-                label="Monthly Rent (INR ₹)"
-                required
-                value={values.monthlyRent}
-                onChangeText={(text) =>
-                  updateField('monthlyRent', text.replace(/[^0-9.]/g, ''))
-                }
-                placeholder="e.g., 18500"
-                keyboardType="numeric"
-                error={errors.monthlyRent}
-                helperText="Enter standard monthly rent in Indian Rupees (₹)."
-              />
-
-              <View style={styles.rowFields}>
-                <CustomInput
-                  label="Bedrooms"
-                  required
-                  value={values.bedrooms}
-                  onChangeText={(text) =>
-                    updateField('bedrooms', text.replace(/[^0-9]/g, ''))
-                  }
-                  placeholder="e.g., 2"
-                  keyboardType="number-pad"
-                  error={errors.bedrooms}
-                  style={styles.halfField}
-                />
-                <CustomInput
-                  label="Bathrooms"
-                  required
-                  value={values.bathrooms}
-                  onChangeText={(text) =>
-                    updateField('bathrooms', text.replace(/[^0-9]/g, ''))
-                  }
-                  placeholder="e.g., 2"
-                  keyboardType="number-pad"
-                  error={errors.bathrooms}
-                  style={styles.halfField}
-                />
-              </View>
-
-              <CustomInput
-                label="Flat Description"
-                value={values.description}
-                onChangeText={(text) => updateField('description', text)}
-                placeholder="Optional unit notes (balcony, furnishing, meter info)"
-                multiline
-                numberOfLines={3}
-                style={styles.lastField}
-              />
-            </View>
-
-            <View style={styles.actionsRow}>
-              <CustomButton
-                title="Cancel"
-                variant="outlined"
-                onPress={handleBack}
-                style={styles.actionButton}
-              />
-              <CustomButton
-                title="Save Flat"
-                variant="primary"
-                onPress={handleSaveFlat}
-                style={styles.actionButton}
-              />
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
+        <FlatForm
+          property={propertyRecord}
+          submitLabel="Save Flat"
+          loading={saving}
+          submitError={submitError}
+          capacitySummary={
+            maxCapacity > 0
+              ? `${registeredCount} of ${maxCapacity} flats added`
+              : ''
+          }
+          onSubmit={handleSaveFlat}
+          onCancel={handleBack}
+        />
       )}
     </View>
   );
@@ -235,95 +174,9 @@ const styles = StyleSheet.create({
   screen: {
     ...COMPONENT_STYLES.screenContainer,
   },
-  flex: {
-    flex: 1,
-  },
-  scrollContent: {
-    ...COMPONENT_STYLES.screenContentContainer,
-    paddingTop: SPACING.LG,
-  },
-  propertyBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.primaryNavySoft,
-    borderRadius: RADIUS.card,
-    padding: SPACING.MD,
-    marginBottom: SPACING.LG,
-  },
-  bannerIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: SPACING.MD,
-  },
-  bannerTextWrap: {
-    flex: 1,
-  },
-  bannerEyebrow: {
-    ...TYPOGRAPHY.label,
-    fontSize: 10,
-    color: COLORS.secondaryText,
-  },
-  bannerName: {
-    ...TYPOGRAPHY.cardTitle,
-    color: COLORS.primaryNavy,
-  },
-  card: {
-    ...COMPONENT_STYLES.whiteCard,
-    marginBottom: SPACING.LG,
-  },
-  rowFields: {
-    flexDirection: 'row',
-    gap: SPACING.MD,
-  },
-  halfField: {
-    flex: 1,
-  },
-  lastField: {
-    marginBottom: 0,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: SPACING.MD,
-    marginBottom: SPACING.LG,
-  },
-  actionButton: {
-    flex: 1,
-  },
-  noticeWrapper: {
+  centerWrapper: {
     flex: 1,
     padding: SPACING.LG,
     justifyContent: 'center',
-  },
-  noticeCard: {
-    ...COMPONENT_STYLES.whiteCard,
-    padding: SPACING.XL,
-    alignItems: 'center',
-  },
-  noticeIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.primaryNavySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.MD,
-  },
-  noticeTitle: {
-    ...TYPOGRAPHY.sectionHeading,
-    color: COLORS.primaryNavy,
-    marginBottom: SPACING.SM,
-    textAlign: 'center',
-  },
-  noticeBody: {
-    ...TYPOGRAPHY.bodySecondary,
-    textAlign: 'center',
-    marginBottom: SPACING.XL,
-  },
-  buttonGap: {
-    marginBottom: SPACING.MD,
   },
 });

@@ -1,46 +1,127 @@
-import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   CustomButton,
   EmptyState,
   Header,
+  LoadingIndicator,
   PropertyCard,
   SearchBar,
   SectionHeader,
-  StatusBadge,
 } from '../components';
+import { getAllProperties, searchProperties } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 /**
- * Property listing screen supporting search, property cards, empty state,
- * and navigation to AddProperty and PropertyDetails.
+ * SQLite-backed property listing screen supporting search, live occupancy stats,
+ * pull-to-refresh, focus reload, empty states, and Add/Details navigation.
  */
-export default function PropertiesScreen({ navigation, route, properties }) {
+export default function PropertiesScreen({ navigation, route, properties: propOverride }) {
+  const isControlled = Array.isArray(propOverride);
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [propertyList, setPropertyList] = useState(isControlled ? propOverride : []);
+  const [loading, setLoading] = useState(!isControlled);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  const propertyList = useMemo(() => {
-    if (Array.isArray(properties)) return properties;
-    if (Array.isArray(route?.params?.properties)) return route.params.properties;
-    return [];
-  }, [properties, route?.params?.properties]);
+  const requestSeqRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
+  const queryRef = useRef(searchQuery);
+  queryRef.current = searchQuery;
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredProperties = useMemo(() => {
-    if (!normalizedQuery) return propertyList;
-    return propertyList.filter((item) =>
-      [item.name, item.address, item.city, item.propertyType]
-        .filter(Boolean)
-        .some((field) => String(field).toLowerCase().includes(normalizedQuery))
-    );
-  }, [propertyList, normalizedQuery]);
+  const loadProperties = useCallback(
+    async (queryText = queryRef.current, { isRefresh = false } = {}) => {
+      if (isControlled) {
+        const q = String(queryText || '').trim().toLowerCase();
+        const filtered = q
+          ? propOverride.filter((item) =>
+              [item.name, item.address, item.city, item.state, item.pinCode, item.propertyType]
+                .filter(Boolean)
+                .some((field) => String(field).toLowerCase().includes(q))
+            )
+          : propOverride;
+        setPropertyList(filtered);
+        setLoading(false);
+        return;
+      }
+
+      const seq = ++requestSeqRef.current;
+      if (isRefresh) {
+        setRefreshing(true);
+      } else if (!hasLoadedOnceRef.current) {
+        setLoading(true);
+      }
+      setErrorMessage('');
+
+      try {
+        const trimmed = String(queryText || '').trim();
+        const rows = trimmed
+          ? await searchProperties(trimmed)
+          : await getAllProperties();
+
+        if (seq === requestSeqRef.current) {
+          hasLoadedOnceRef.current = true;
+          setPropertyList(rows);
+        }
+      } catch (error) {
+        if (seq === requestSeqRef.current) {
+          setErrorMessage(
+            error?.message || 'Unable to load properties from SQLite database.'
+          );
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [isControlled, propOverride]
+  );
+
+  // Sync route feedback banner cleanly once when redirected back from Add/Delete
+  const incomingSuccess = route?.params?.successMessage;
+  useEffect(() => {
+    if (incomingSuccess) {
+      setFeedbackMessage(incomingSuccess);
+      navigation?.setParams?.({ successMessage: undefined });
+    }
+  }, [incomingSuccess, navigation]);
+
+  // Reload from SQLite whenever search query changes
+  useEffect(() => {
+    loadProperties(searchQuery);
+  }, [searchQuery, loadProperties]);
+
+  // Reload when navigating back to Properties tab/screen
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function') {
+      return undefined;
+    }
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadProperties(queryRef.current);
+    });
+    return unsubscribe;
+  }, [navigation, loadProperties]);
 
   const goTo = (routeName, params) => {
     if (navigation && typeof navigation.navigate === 'function') {
       navigation.navigate(routeName, params);
     }
   };
+
+  const hasSearch = Boolean(searchQuery.trim());
 
   return (
     <View style={styles.screen}>
@@ -66,11 +147,57 @@ export default function PropertiesScreen({ navigation, route, properties }) {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadProperties(searchQuery, { isRefresh: true })}
+            colors={[COLORS.primaryNavy]}
+            tintColor={COLORS.primaryNavy}
+          />
+        }
       >
+        {feedbackMessage ? (
+          <View style={styles.successBanner} accessibilityRole="text">
+            <Ionicons
+              name="checkmark-circle-outline"
+              size={18}
+              color={COLORS.success}
+              style={styles.bannerIcon}
+            />
+            <Text style={styles.successBannerText}>{feedbackMessage}</Text>
+            <TouchableOpacity
+              onPress={() => setFeedbackMessage('')}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss notification"
+            >
+              <Text style={styles.dismissText}>Dismiss</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {errorMessage ? (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Ionicons
+              name="alert-circle-outline"
+              size={18}
+              color={COLORS.error}
+              style={styles.bannerIcon}
+            />
+            <Text style={styles.errorBannerText}>{errorMessage}</Text>
+            <TouchableOpacity
+              onPress={() => loadProperties(searchQuery)}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading properties"
+            >
+              <Text style={styles.retryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         <SearchBar
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder="Search properties by name, city, or type..."
+          placeholder="Search properties by name, address, city, or PIN..."
           style={styles.searchBar}
         />
 
@@ -85,58 +212,42 @@ export default function PropertiesScreen({ navigation, route, properties }) {
 
         <SectionHeader
           title="Your Properties"
-          subtitle={`${filteredProperties.length} ${
-            filteredProperties.length === 1 ? 'property' : 'properties'
+          subtitle={`${propertyList.length} ${
+            propertyList.length === 1 ? 'property' : 'properties'
           }`}
         />
 
-        {filteredProperties.length > 0 ? (
-          filteredProperties.map((item, index) => (
+        {loading ? (
+          <LoadingIndicator message="Loading saved properties..." />
+        ) : propertyList.length > 0 ? (
+          propertyList.map((item, index) => (
             <PropertyCard
               key={item.id || `property-${index}`}
               property={item}
               onPressDetails={() =>
-                goTo(STACK_ROUTES.PROPERTY_DETAILS, { property: item })
+                goTo(STACK_ROUTES.PROPERTY_DETAILS, {
+                  propertyId: item.id,
+                  property: item,
+                })
               }
             />
           ))
-        ) : propertyList.length === 0 ? (
-          <>
-            <EmptyState
-              iconName="business-outline"
-              title="No properties found."
-              description="Property records are not saved yet. SQLite storage will be connected in Modules 10–11."
-              actionLabel="Add Property"
-              onActionPress={() => goTo(STACK_ROUTES.ADD_PROPERTY)}
-              style={styles.emptyCard}
-            />
-
-            <View style={styles.prototypeCard}>
-              <View style={styles.prototypeHeader}>
-                <Text style={styles.prototypeTitle}>Pre-Database UI Preview</Text>
-                <StatusBadge status="In Progress" label="UI Prototype" size="sm" />
-              </View>
-              <Text style={styles.prototypeBody}>
-                Explore Property Details, Edit Property, Delete confirmation dialog,
-                Flat Management, and Add Flat screens before SQLite integration.
-              </Text>
-              <CustomButton
-                title="Preview Property Details Flow"
-                variant="outlined"
-                onPress={() =>
-                  goTo(STACK_ROUTES.PROPERTY_DETAILS, { isPrototypePreview: true })
-                }
-                fullWidth
-              />
-            </View>
-          </>
-        ) : (
+        ) : hasSearch ? (
           <EmptyState
             iconName="search"
             title="No matching properties"
-            description={`No properties matched "${searchQuery}".`}
+            description={`No saved properties matched "${searchQuery.trim()}".`}
             actionLabel="Clear Search"
             onActionPress={() => setSearchQuery('')}
+            style={styles.emptyCard}
+          />
+        ) : (
+          <EmptyState
+            iconName="business-outline"
+            title="No properties found."
+            description="Add your first rental property to manage flats, tenants, and monthly rent in one place."
+            actionLabel="Add Property"
+            onActionPress={() => goTo(STACK_ROUTES.ADD_PROPERTY)}
             style={styles.emptyCard}
           />
         )}
@@ -170,6 +281,53 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginLeft: 2,
   },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.successSoft,
+    borderWidth: 1,
+    borderColor: COLORS.success,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.LG,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.errorSoft,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.LG,
+  },
+  bannerIcon: {
+    marginRight: SPACING.SM,
+  },
+  successBannerText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryText,
+    fontWeight: '600',
+    flex: 1,
+  },
+  errorBannerText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '600',
+    flex: 1,
+  },
+  dismissText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.success,
+    fontWeight: '700',
+    marginLeft: SPACING.SM,
+  },
+  retryText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '700',
+    marginLeft: SPACING.SM,
+  },
   searchBar: {
     marginBottom: SPACING.MD,
   },
@@ -177,25 +335,6 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.XL,
   },
   emptyCard: {
-    marginBottom: SPACING.LG,
-  },
-  prototypeCard: {
-    ...COMPONENT_STYLES.whiteCard,
-    backgroundColor: COLORS.surfaceAlt,
-    marginBottom: SPACING.XXL,
-  },
-  prototypeHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: SPACING.SM,
-  },
-  prototypeTitle: {
-    ...TYPOGRAPHY.cardTitle,
-    color: COLORS.primaryNavy,
-  },
-  prototypeBody: {
-    ...TYPOGRAPHY.bodySecondary,
     marginBottom: SPACING.LG,
   },
 });

@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import CustomButton from './CustomButton';
 import CustomInput from './CustomInput';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
@@ -31,6 +32,8 @@ const DEFAULT_VALUES = {
 export default function PropertyForm({
   initialValues,
   submitLabel = 'Save Property',
+  loading = false,
+  submitError = '',
   onSubmit,
   onCancel,
 }) {
@@ -70,6 +73,7 @@ export default function PropertyForm({
   };
 
   const handleSubmit = () => {
+    if (loading) return;
     const result = validatePropertyForm(formValues);
     if (!result.isValid) {
       setErrors(result.errors);
@@ -102,6 +106,18 @@ export default function PropertyForm({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+        {submitError ? (
+          <View style={styles.submitErrorBox} accessibilityRole="alert">
+            <Ionicons
+              name="alert-circle-outline"
+              size={18}
+              color={COLORS.error}
+              style={styles.submitErrorIcon}
+            />
+            <Text style={styles.submitErrorText}>{submitError}</Text>
+          </View>
+        ) : null}
+
         <View style={styles.card}>
           <CustomInput
             label="Property Name"
@@ -231,12 +247,15 @@ export default function PropertyForm({
             title="Cancel"
             variant="outlined"
             onPress={onCancel}
+            disabled={loading}
             style={styles.actionButton}
           />
           <CustomButton
             title={submitLabel}
             variant="primary"
             onPress={handleSubmit}
+            loading={loading}
+            disabled={loading}
             style={styles.actionButton}
           />
         </View>
@@ -295,6 +314,25 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.caption,
     color: COLORS.error,
     marginTop: SPACING.XS,
+  },
+  submitErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.errorSoft,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.LG,
+  },
+  submitErrorIcon: {
+    marginRight: SPACING.SM,
+  },
+  submitErrorText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '600',
+    flex: 1,
   },
   rowFields: {
     flexDirection: 'row',
