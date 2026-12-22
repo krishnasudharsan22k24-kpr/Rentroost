@@ -1,0 +1,317 @@
+import { useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import CustomButton from './CustomButton';
+import CustomInput from './CustomInput';
+import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
+import { PROPERTY_TYPES, validatePropertyForm } from '../utils/validators';
+
+const DEFAULT_VALUES = {
+  name: '',
+  propertyType: 'Apartment',
+  address: '',
+  city: '',
+  state: '',
+  pinCode: '',
+  floors: '',
+  totalFlats: '',
+  description: '',
+};
+
+/**
+ * Shared property form reused across AddPropertyScreen and EditPropertyScreen.
+ */
+export default function PropertyForm({
+  initialValues,
+  submitLabel = 'Save Property',
+  onSubmit,
+  onCancel,
+}) {
+  const [formValues, setFormValues] = useState(() => ({
+    ...DEFAULT_VALUES,
+    ...(initialValues
+      ? {
+          name: initialValues.name ?? '',
+          propertyType: initialValues.propertyType || 'Apartment',
+          address: initialValues.address ?? '',
+          city: initialValues.city ?? '',
+          state: initialValues.state ?? '',
+          pinCode: initialValues.pinCode ?? '',
+          floors:
+            initialValues.floors !== undefined && initialValues.floors !== null
+              ? String(initialValues.floors)
+              : '',
+          totalFlats:
+            initialValues.totalFlats !== undefined && initialValues.totalFlats !== null
+              ? String(initialValues.totalFlats)
+              : '',
+          description: initialValues.description ?? '',
+        }
+      : {}),
+  }));
+  const [errors, setErrors] = useState({});
+
+  const updateField = (field, value) => {
+    setFormValues((prev) => ({ ...prev, [field]: value }));
+    if (errors[field]) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
+  };
+
+  const handleSubmit = () => {
+    const result = validatePropertyForm(formValues);
+    if (!result.isValid) {
+      setErrors(result.errors);
+      return;
+    }
+    setErrors({});
+    if (typeof onSubmit === 'function') {
+      onSubmit({
+        ...formValues,
+        name: formValues.name.trim(),
+        address: formValues.address.trim(),
+        city: formValues.city.trim(),
+        state: formValues.state.trim(),
+        pinCode: formValues.pinCode.trim(),
+        floors: Number(formValues.floors),
+        totalFlats: Number(formValues.totalFlats),
+        description: formValues.description.trim(),
+      });
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.card}>
+          <CustomInput
+            label="Property Name"
+            required
+            value={formValues.name}
+            onChangeText={(text) => updateField('name', text)}
+            placeholder="e.g., Sunrise Apartments"
+            error={errors.name}
+          />
+
+          <View style={styles.typeSection}>
+            <Text style={styles.typeLabel}>
+              Property Type <Text style={styles.requiredMark}>*</Text>
+            </Text>
+            <View style={styles.chipsWrap}>
+              {PROPERTY_TYPES.map((type) => {
+                const isSelected = formValues.propertyType === type;
+                return (
+                  <TouchableOpacity
+                    key={type}
+                    style={[
+                      styles.chip,
+                      isSelected ? styles.chipSelected : null,
+                    ]}
+                    onPress={() => updateField('propertyType', type)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={`Property type ${type}`}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        isSelected ? styles.chipTextSelected : null,
+                      ]}
+                    >
+                      {type}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            {errors.propertyType ? (
+              <Text style={styles.errorText}>{errors.propertyType}</Text>
+            ) : null}
+          </View>
+
+          <CustomInput
+            label="Address"
+            required
+            value={formValues.address}
+            onChangeText={(text) => updateField('address', text)}
+            placeholder="House/Plot No., Street, Locality"
+            error={errors.address}
+          />
+
+          <View style={styles.rowFields}>
+            <CustomInput
+              label="City"
+              required
+              value={formValues.city}
+              onChangeText={(text) => updateField('city', text)}
+              placeholder="e.g., Bengaluru"
+              error={errors.city}
+              style={styles.halfField}
+            />
+            <CustomInput
+              label="State"
+              required
+              value={formValues.state}
+              onChangeText={(text) => updateField('state', text)}
+              placeholder="e.g., Karnataka"
+              error={errors.state}
+              style={styles.halfField}
+            />
+          </View>
+
+          <CustomInput
+            label="PIN Code"
+            required
+            value={formValues.pinCode}
+            onChangeText={(text) => updateField('pinCode', text.replace(/[^0-9]/g, ''))}
+            placeholder="6-digit Indian PIN (e.g., 560001)"
+            keyboardType="number-pad"
+            maxLength={6}
+            error={errors.pinCode}
+          />
+
+          <View style={styles.rowFields}>
+            <CustomInput
+              label="Number of Floors"
+              required
+              value={formValues.floors}
+              onChangeText={(text) => updateField('floors', text.replace(/[^0-9]/g, ''))}
+              placeholder="e.g., 3"
+              keyboardType="number-pad"
+              error={errors.floors}
+              style={styles.halfField}
+            />
+            <CustomInput
+              label="Total Flats"
+              required
+              value={formValues.totalFlats}
+              onChangeText={(text) =>
+                updateField('totalFlats', text.replace(/[^0-9]/g, ''))
+              }
+              placeholder="e.g., 6"
+              keyboardType="number-pad"
+              error={errors.totalFlats}
+              style={styles.halfField}
+            />
+          </View>
+
+          <CustomInput
+            label="Property Description"
+            value={formValues.description}
+            onChangeText={(text) => updateField('description', text)}
+            placeholder="Optional notes (parking, water supply, landmarks)"
+            multiline
+            numberOfLines={3}
+            style={styles.lastField}
+          />
+        </View>
+
+        <View style={styles.actionsRow}>
+          <CustomButton
+            title="Cancel"
+            variant="outlined"
+            onPress={onCancel}
+            style={styles.actionButton}
+          />
+          <CustomButton
+            title={submitLabel}
+            variant="primary"
+            onPress={handleSubmit}
+            style={styles.actionButton}
+          />
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    ...COMPONENT_STYLES.screenContentContainer,
+    paddingTop: SPACING.LG,
+  },
+  card: {
+    ...COMPONENT_STYLES.whiteCard,
+    marginBottom: SPACING.LG,
+  },
+  typeSection: {
+    marginBottom: SPACING.LG,
+  },
+  typeLabel: {
+    ...COMPONENT_STYLES.inputLabel,
+  },
+  requiredMark: {
+    color: COLORS.error,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.SM,
+  },
+  chip: {
+    paddingHorizontal: SPACING.MD,
+    paddingVertical: SPACING.SM,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  chipSelected: {
+    backgroundColor: COLORS.primaryNavy,
+    borderColor: COLORS.primaryNavy,
+  },
+  chipText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryText,
+    fontWeight: '600',
+  },
+  chipTextSelected: {
+    color: COLORS.white,
+  },
+  errorText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    marginTop: SPACING.XS,
+  },
+  rowFields: {
+    flexDirection: 'row',
+    gap: SPACING.MD,
+  },
+  halfField: {
+    flex: 1,
+  },
+  lastField: {
+    marginBottom: 0,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: SPACING.MD,
+    marginBottom: SPACING.LG,
+  },
+  actionButton: {
+    flex: 1,
+  },
+});

@@ -8,6 +8,8 @@ export { default as ErrorBoundary } from './ErrorBoundary';
 export { default as Header } from './Header';
 export { default as InfoCard } from './InfoCard';
 export { default as LoadingIndicator } from './LoadingIndicator';
+export { default as PropertyCard } from './PropertyCard';
+export { default as PropertyForm } from './PropertyForm';
 export { default as SearchBar } from './SearchBar';
 export { default as SectionHeader } from './SectionHeader';
 export { default as StatusBadge } from './StatusBadge';

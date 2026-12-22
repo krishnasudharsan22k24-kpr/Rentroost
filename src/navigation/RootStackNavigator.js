@@ -1,13 +1,15 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import AddFlatScreen from '../screens/AddFlatScreen';
+import AddPropertyScreen from '../screens/AddPropertyScreen';
+import EditPropertyScreen from '../screens/EditPropertyScreen';
+import FlatManagementScreen from '../screens/FlatManagementScreen';
+import PropertyDetailsScreen from '../screens/PropertyDetailsScreen';
 import {
-  AddPropertyScreen,
   AddTenantScreen,
   AgreementsScreen,
-  EditPropertyScreen,
   EditTenantScreen,
   MaintenanceScreen,
   PaymentDetailsScreen,
-  PropertyDetailsScreen,
   SettingsScreen,
   TenantDetailsScreen,
 } from '../screens/StackPlaceholderScreens';
@@ -37,6 +39,11 @@ export default function RootStackNavigator() {
       />
       <Stack.Screen name={STACK_ROUTES.ADD_PROPERTY} component={AddPropertyScreen} />
       <Stack.Screen name={STACK_ROUTES.EDIT_PROPERTY} component={EditPropertyScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.FLAT_MANAGEMENT}
+        component={FlatManagementScreen}
+      />
+      <Stack.Screen name={STACK_ROUTES.ADD_FLAT} component={AddFlatScreen} />
       <Stack.Screen
         name={STACK_ROUTES.TENANT_DETAILS}
         component={TenantDetailsScreen}

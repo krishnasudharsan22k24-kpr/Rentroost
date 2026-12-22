@@ -5,68 +5,6 @@ import { STACK_ROUTES } from '../navigation/routes';
  * Placeholder stack screens for secondary flows introduced across upcoming milestones.
  */
 
-export function PropertyDetailsScreen({ navigation, route }) {
-  const { propertyId = 'sample-prop-01', propertyName = 'Sample Property' } =
-    route?.params || {};
-
-  return (
-    <PlaceholderScreen
-      title="Property Details"
-      subtitle={propertyName}
-      description="Inspect property address, total flats, occupancy summary, and unit rent rates."
-      iconName="business-outline"
-      routeName={STACK_ROUTES.PROPERTY_DETAILS}
-      showBack
-      onBackPress={() => navigation.goBack()}
-      metaItems={[
-        { label: 'Property ID', value: String(propertyId) },
-        { label: 'Property Name', value: String(propertyName) },
-      ]}
-      actions={[
-        {
-          title: 'Edit Property',
-          variant: 'primary',
-          onPress: () =>
-            navigation.navigate(STACK_ROUTES.EDIT_PROPERTY, {
-              propertyId,
-              propertyName,
-            }),
-        },
-      ]}
-    />
-  );
-}
-
-export function AddPropertyScreen({ navigation }) {
-  return (
-    <PlaceholderScreen
-      title="Add Property"
-      subtitle="New Building / Property"
-      description="Create a new rental property record and define its address and flat units."
-      iconName="business-outline"
-      routeName={STACK_ROUTES.ADD_PROPERTY}
-      showBack
-      onBackPress={() => navigation.goBack()}
-    />
-  );
-}
-
-export function EditPropertyScreen({ navigation, route }) {
-  const { propertyName = 'Sample Property' } = route?.params || {};
-
-  return (
-    <PlaceholderScreen
-      title="Edit Property"
-      subtitle={propertyName}
-      description="Update existing building details, flat configurations, or ownership notes."
-      iconName="business-outline"
-      routeName={STACK_ROUTES.EDIT_PROPERTY}
-      showBack
-      onBackPress={() => navigation.goBack()}
-    />
-  );
-}
-
 export function TenantDetailsScreen({ navigation, route }) {
   const { tenantId = 'sample-tenant-01', tenantName = 'Sample Tenant' } =
     route?.params || {};
