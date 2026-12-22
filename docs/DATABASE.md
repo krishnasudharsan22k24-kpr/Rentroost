@@ -1,0 +1,104 @@
+# RentRoost SQLite Database Architecture
+
+- **Database Filename:** `rentroost.db`
+- **Engine & Driver:** SQLite via `expo-sqlite` (`~58.0.19`) in persistent device storage
+- **Current Schema Version:** `1` (`PRAGMA user_version = 1`)
+
+---
+
+## Core Modules (`src/database/`)
+
+- `schema.js` — Table DDL statements, `CHECK` and `UNIQUE` constraints, indexes, and versioned `MIGRATIONS`.
+- `database.js` — Singleton database lifecycle (`initializeDatabase`, `getDatabase`, `closeDatabase`), `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, serialized transaction helper (`executeInTransaction`), and migration runner.
+- `databaseOperations.js` — Parameterized CRUD utilities (`insertRecord`, `getRecords`, `getRecordById`, `updateRecord`, `deleteRecord`, `executeQuery`, `queryFirst`, `runStatement`, `runTransaction`, `checkDatabaseConnection`, `generateId`).
+- `databaseHealth.js` — Non-destructive diagnostics (`runDatabaseHealthCheck`) checking connection, table existence, schema version, foreign key enforcement, and write/rollback behavior.
+- `index.js` — Barrel export for database modules.
+
+---
+
+## Database Tables (11 Tables)
+
+1. **`properties`**
+   - `id` (`TEXT PRIMARY KEY`), `property_name` (`NOT NULL`), `property_type`, `address` (`NOT NULL`), `city`, `state`, `pincode`, `number_of_floors` (`>= 0`), `total_flats` (`>= 0`), `description`, `created_at`, `updated_at`
+2. **`flats`**
+   - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_number` (`NOT NULL`), `floor_number` (`>= 0`), `monthly_rent` (`>= 0`), `bedrooms` (`>= 0`), `bathrooms` (`>= 0`), `description`, `status` (`'vacant' | 'occupied' | 'maintenance' | 'inactive'`), `created_at`, `updated_at`
+   - Constraint: `UNIQUE(property_id, flat_number)`
+3. **`tenants`**
+   - `id` (`TEXT PRIMARY KEY`), `full_name` (`NOT NULL`), `phone` (`NOT NULL`), `email`, `emergency_contact`, `joining_date`, `status` (`'active' | 'inactive'`), `created_at`, `updated_at`
+4. **`agreements`**
+   - `id` (`TEXT PRIMARY KEY`), `agreement_number` (`UNIQUE`), `tenant_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id` (`NOT NULL`), `start_date` (`NOT NULL`), `end_date` (`NOT NULL`, `>= start_date`), `monthly_rent` (`NOT NULL`, `>= 0`), `security_deposit` (`>= 0`), `renewal_date`, `document_uri`, `status`, `created_at`, `updated_at`
+5. **`deposits`**
+   - `id` (`TEXT PRIMARY KEY`), `agreement_id` (`UNIQUE NOT NULL`), `original_amount` (`NOT NULL`, `>= 0`), `received_date`, `description`, `created_at`, `updated_at`
+   - Refundable balance is derived from `original_amount` minus recorded refunds.
+6. **`payments`** (monthly rent obligations)
+   - `id` (`TEXT PRIMARY KEY`), `tenant_id` (`NOT NULL`), `agreement_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id` (`NOT NULL`), `billing_month` (`NOT NULL`, `YYYY-MM` format check), `rent_due` (`NOT NULL`, `>= 0`), `due_date` (`NOT NULL`), `status` (`'pending' | 'paid' | 'overdue' | 'partially paid' | 'partially_paid'`), `created_at`, `updated_at`
+   - Constraint: `UNIQUE(agreement_id, billing_month)`
+7. **`payment_transactions`** (supports multiple partial payments per obligation)
+   - `id` (`TEXT PRIMARY KEY`), `payment_id` (`NOT NULL`), `amount` (`NOT NULL`, `> 0`), `payment_date` (`NOT NULL`), `payment_method`, `transaction_reference`, `receipt_number` (`UNIQUE`), `description`, `created_at`
+8. **`maintenance`**
+   - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_id`, `tenant_id`, `title` (`NOT NULL`), `category`, `description`, `request_date`, `estimated_cost` (`>= 0`), `actual_cost` (`>= 0`), `assigned_person`, `status` (`'pending' | 'in progress' | 'completed'`), `created_at`, `updated_at`
+9. **`expenses`**
+   - `id` (`TEXT PRIMARY KEY`), `property_id`, `maintenance_id`, `title` (`NOT NULL`), `category`, `amount` (`NOT NULL`, `>= 0`), `expense_date` (`NOT NULL`), `description`, `attachment_uri`, `created_at`, `updated_at`
+10. **`settings`**
+    - `id` (`TEXT PRIMARY KEY`), `setting_key` (`UNIQUE NOT NULL`), `setting_value`, `updated_at`
+11. **`landlord_profile`**
+    - `id` (`TEXT PRIMARY KEY`), `full_name`, `phone`, `email`, `address`, `business_name`, `created_at`, `updated_at`
+
+---
+
+## Relationships & Foreign Key Rules
+
+- `flats.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `agreements.tenant_id` → `tenants(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `agreements.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `agreements.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `deposits.agreement_id` → `agreements(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `payments.tenant_id` → `tenants(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `payments.agreement_id` → `agreements(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `payments.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `payments.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `payment_transactions.payment_id` → `payments(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `maintenance.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `maintenance.flat_id` → `flats(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
+- `maintenance.tenant_id` → `tenants(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
+- `expenses.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `expenses.maintenance_id` → `maintenance(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
+
+`ON DELETE RESTRICT` prevents accidental cascade deletion of flats, agreements, deposits, rent obligations, payment transactions, and property expenses.
+
+---
+
+## Startup Initialization Flow
+
+1. `src/App.js` invokes `initializeDatabase()` on startup inside `SafeAreaProvider` and `ErrorBoundary`.
+2. While initialization runs, `LoadingIndicator` renders a centered startup indicator.
+3. `initializeDatabase()` opens `rentroost.db`, enables `PRAGMA foreign_keys = ON` and `WAL` journal mode, checks `PRAGMA user_version`, and applies pending migrations atomically.
+4. Once `initializeDatabase()` succeeds, `AppNavigator` mounts (single `NavigationContainer`).
+5. On failure, an error card with a **Retry Initialization** button allows re-running `initializeDatabase()`.
+
+---
+
+## Migration Process & Adding Future Tables
+
+Migrations are tracked using SQLite `PRAGMA user_version` in `src/database/schema.js`.
+
+To add a future table (for example, `deposit_refunds` in version `2`):
+1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `1` to `2`.
+2. Append a new entry to `MIGRATIONS`:
+   ```js
+   {
+     version: 2,
+     name: 'add_deposit_refunds_table',
+     statements: [
+       `CREATE TABLE IF NOT EXISTS deposit_refunds (...);`,
+       `CREATE INDEX IF NOT EXISTS idx_deposit_refunds_deposit_id ON deposit_refunds(deposit_id);`,
+     ],
+   }
+   ```
+3. Do not edit or drop existing Version 1 tables unless writing an explicit additive/alter migration step. Each migration runs inside a transaction and updates `PRAGMA user_version` only after all statements succeed.
+
+---
+
+## Health Check Utility
+
+Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 11 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).

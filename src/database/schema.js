@@ -1,0 +1,230 @@
+/**
+ * RentRoost SQLite Database Schema & Versioned Migrations
+ * Database File: rentroost.db
+ */
+
+export const DATABASE_NAME = 'rentroost.db';
+export const LATEST_SCHEMA_VERSION = 1;
+
+export const TABLE_NAMES = {
+  PROPERTIES: 'properties',
+  FLATS: 'flats',
+  TENANTS: 'tenants',
+  AGREEMENTS: 'agreements',
+  DEPOSITS: 'deposits',
+  PAYMENTS: 'payments',
+  PAYMENT_TRANSACTIONS: 'payment_transactions',
+  MAINTENANCE: 'maintenance',
+  EXPENSES: 'expenses',
+  SETTINGS: 'settings',
+  LANDLORD_PROFILE: 'landlord_profile',
+};
+
+export const ALL_TABLES = Object.values(TABLE_NAMES);
+
+const CREATE_TABLE_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS properties (
+    id TEXT PRIMARY KEY NOT NULL,
+    property_name TEXT NOT NULL CHECK(length(trim(property_name)) > 0),
+    property_type TEXT,
+    address TEXT NOT NULL CHECK(length(trim(address)) > 0),
+    city TEXT,
+    state TEXT,
+    pincode TEXT,
+    number_of_floors INTEGER DEFAULT 1 CHECK(number_of_floors IS NULL OR number_of_floors >= 0),
+    total_flats INTEGER DEFAULT 0 CHECK(total_flats IS NULL OR total_flats >= 0),
+    description TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS flats (
+    id TEXT PRIMARY KEY NOT NULL,
+    property_id TEXT NOT NULL,
+    flat_number TEXT NOT NULL CHECK(length(trim(flat_number)) > 0),
+    floor_number INTEGER DEFAULT 0 CHECK(floor_number IS NULL OR floor_number >= 0),
+    monthly_rent REAL DEFAULT 0 CHECK(monthly_rent IS NULL OR monthly_rent >= 0),
+    bedrooms INTEGER DEFAULT 1 CHECK(bedrooms IS NULL OR bedrooms >= 0),
+    bathrooms INTEGER DEFAULT 1 CHECK(bathrooms IS NULL OR bathrooms >= 0),
+    description TEXT,
+    status TEXT NOT NULL DEFAULT 'vacant' CHECK(lower(status) IN ('vacant', 'occupied', 'maintenance', 'inactive')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (property_id, flat_number),
+    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS tenants (
+    id TEXT PRIMARY KEY NOT NULL,
+    full_name TEXT NOT NULL CHECK(length(trim(full_name)) > 0),
+    phone TEXT NOT NULL CHECK(length(trim(phone)) > 0),
+    email TEXT,
+    emergency_contact TEXT,
+    joining_date TEXT,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(lower(status) IN ('active', 'inactive')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS agreements (
+    id TEXT PRIMARY KEY NOT NULL,
+    agreement_number TEXT UNIQUE,
+    tenant_id TEXT NOT NULL,
+    property_id TEXT NOT NULL,
+    flat_id TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    monthly_rent REAL NOT NULL CHECK(monthly_rent >= 0),
+    security_deposit REAL NOT NULL DEFAULT 0 CHECK(security_deposit >= 0),
+    renewal_date TEXT,
+    document_uri TEXT,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(lower(status) IN ('active', 'expired', 'expiring soon', 'expiring_soon', 'terminated')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK(end_date >= start_date),
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    FOREIGN KEY (flat_id) REFERENCES flats(id) ON DELETE RESTRICT ON UPDATE CASCADE
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS deposits (
+    id TEXT PRIMARY KEY NOT NULL,
+    agreement_id TEXT UNIQUE NOT NULL,
+    original_amount REAL NOT NULL CHECK(original_amount >= 0),
+    received_date TEXT,
+    description TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (agreement_id) REFERENCES agreements(id) ON DELETE RESTRICT ON UPDATE CASCADE
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS payments (
+    id TEXT PRIMARY KEY NOT NULL,
+    tenant_id TEXT NOT NULL,
+    agreement_id TEXT NOT NULL,
+    property_id TEXT NOT NULL,
+    flat_id TEXT NOT NULL,
+    billing_month TEXT NOT NULL CHECK(
+      billing_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+      AND CAST(substr(billing_month, 6, 2) AS INTEGER) BETWEEN 1 AND 12
+    ),
+    rent_due REAL NOT NULL CHECK(rent_due >= 0),
+    due_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(lower(status) IN ('pending', 'paid', 'overdue', 'partially paid', 'partially_paid')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (agreement_id, billing_month),
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    FOREIGN KEY (agreement_id) REFERENCES agreements(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    FOREIGN KEY (flat_id) REFERENCES flats(id) ON DELETE RESTRICT ON UPDATE CASCADE
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS payment_transactions (
+    id TEXT PRIMARY KEY NOT NULL,
+    payment_id TEXT NOT NULL,
+    amount REAL NOT NULL CHECK(amount > 0),
+    payment_date TEXT NOT NULL,
+    payment_method TEXT,
+    transaction_reference TEXT,
+    receipt_number TEXT UNIQUE,
+    description TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE RESTRICT ON UPDATE CASCADE
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS maintenance (
+    id TEXT PRIMARY KEY NOT NULL,
+    property_id TEXT NOT NULL,
+    flat_id TEXT,
+    tenant_id TEXT,
+    title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+    category TEXT,
+    description TEXT,
+    request_date TEXT,
+    estimated_cost REAL NOT NULL DEFAULT 0 CHECK(estimated_cost >= 0),
+    actual_cost REAL NOT NULL DEFAULT 0 CHECK(actual_cost >= 0),
+    assigned_person TEXT,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(lower(status) IN ('pending', 'in progress', 'in_progress', 'completed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    FOREIGN KEY (flat_id) REFERENCES flats(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE SET NULL ON UPDATE CASCADE
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS expenses (
+    id TEXT PRIMARY KEY NOT NULL,
+    property_id TEXT,
+    maintenance_id TEXT,
+    title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+    category TEXT,
+    amount REAL NOT NULL CHECK(amount >= 0),
+    expense_date TEXT NOT NULL,
+    description TEXT,
+    attachment_uri TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    FOREIGN KEY (maintenance_id) REFERENCES maintenance(id) ON DELETE SET NULL ON UPDATE CASCADE
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS settings (
+    id TEXT PRIMARY KEY NOT NULL,
+    setting_key TEXT UNIQUE NOT NULL CHECK(length(trim(setting_key)) > 0),
+    setting_value TEXT,
+    updated_at TEXT NOT NULL
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS landlord_profile (
+    id TEXT PRIMARY KEY NOT NULL,
+    full_name TEXT,
+    phone TEXT,
+    email TEXT,
+    address TEXT,
+    business_name TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );`,
+];
+
+const CREATE_INDEX_STATEMENTS = [
+  'CREATE INDEX IF NOT EXISTS idx_properties_name ON properties(property_name);',
+  'CREATE INDEX IF NOT EXISTS idx_properties_city ON properties(city);',
+  'CREATE INDEX IF NOT EXISTS idx_flats_property_id ON flats(property_id);',
+  'CREATE INDEX IF NOT EXISTS idx_flats_status ON flats(status);',
+  'CREATE INDEX IF NOT EXISTS idx_tenants_full_name ON tenants(full_name);',
+  'CREATE INDEX IF NOT EXISTS idx_tenants_phone ON tenants(phone);',
+  'CREATE INDEX IF NOT EXISTS idx_tenants_status ON tenants(status);',
+  'CREATE INDEX IF NOT EXISTS idx_agreements_tenant_id ON agreements(tenant_id);',
+  'CREATE INDEX IF NOT EXISTS idx_agreements_property_id ON agreements(property_id);',
+  'CREATE INDEX IF NOT EXISTS idx_agreements_flat_id ON agreements(flat_id);',
+  'CREATE INDEX IF NOT EXISTS idx_agreements_status ON agreements(status);',
+  'CREATE INDEX IF NOT EXISTS idx_deposits_agreement_id ON deposits(agreement_id);',
+  'CREATE INDEX IF NOT EXISTS idx_payments_tenant_id ON payments(tenant_id);',
+  'CREATE INDEX IF NOT EXISTS idx_payments_agreement_id ON payments(agreement_id);',
+  'CREATE INDEX IF NOT EXISTS idx_payments_property_id ON payments(property_id);',
+  'CREATE INDEX IF NOT EXISTS idx_payments_flat_id ON payments(flat_id);',
+  'CREATE INDEX IF NOT EXISTS idx_payments_billing_month ON payments(billing_month);',
+  'CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);',
+  'CREATE INDEX IF NOT EXISTS idx_payment_transactions_payment_id ON payment_transactions(payment_id);',
+  'CREATE INDEX IF NOT EXISTS idx_payment_transactions_date ON payment_transactions(payment_date);',
+  'CREATE INDEX IF NOT EXISTS idx_maintenance_property_id ON maintenance(property_id);',
+  'CREATE INDEX IF NOT EXISTS idx_maintenance_status ON maintenance(status);',
+  'CREATE INDEX IF NOT EXISTS idx_expenses_property_id ON expenses(property_id);',
+  'CREATE INDEX IF NOT EXISTS idx_expenses_maintenance_id ON expenses(maintenance_id);',
+  'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);',
+  'CREATE INDEX IF NOT EXISTS idx_settings_key ON settings(setting_key);',
+];
+
+/**
+ * Ordered list of schema migrations.
+ * Future schema updates append a new object with an incremented integer version.
+ */
+export const MIGRATIONS = [
+  {
+    version: 1,
+    name: 'initial_rentroost_schema',
+    statements: [...CREATE_TABLE_STATEMENTS, ...CREATE_INDEX_STATEMENTS],
+  },
+];
