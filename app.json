@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "RentRoost",
+    "slug": "rentroost",
+    "description": "Rental property management application for small landlords (INR).",
+    "version": "1.0.0",
+    "scheme": "rentroost",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "primaryColor": "#1B4332",
+    "backgroundColor": "#F6F8F7",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rentroost.app"
+    },
+    "android": {
+      "package": "com.rentroost.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}
