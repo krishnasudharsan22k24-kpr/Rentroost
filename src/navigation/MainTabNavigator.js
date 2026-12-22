@@ -1,7 +1,7 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import HomeScreen from '../screens/HomeScreen';
+import DashboardScreen from '../screens/DashboardScreen';
 import PaymentsScreen from '../screens/PaymentsScreen';
 import PropertiesScreen from '../screens/PropertiesScreen';
 import ReportsScreen from '../screens/ReportsScreen';
@@ -63,7 +63,7 @@ export default function MainTabNavigator() {
     >
       <Tab.Screen
         name={TAB_ROUTES.HOME}
-        component={HomeScreen}
+        component={DashboardScreen}
         options={{ tabBarLabel: 'Home', tabBarAccessibilityLabel: 'Home tab' }}
       />
       <Tab.Screen
