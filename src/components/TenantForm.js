@@ -39,11 +39,22 @@ export default function TenantForm({
   selectedPropertyParam,
   selectedFlatParam,
   submitLabel = 'Save Tenant',
+  loading = false,
+  submitError = '',
+  isEditMode = false,
   onSelectProperty,
   onSelectFlat,
   onSubmit,
   onCancel,
 }) {
+  const hasExistingActiveAssignment = Boolean(
+    !isEditMode ||
+      initialValues?.hasActiveAssignment ||
+      initialValues?.activeAssignmentId ||
+      initialValues?.flatId ||
+      initialValues?.flatNumber
+  );
+  const requireAssignment = !isEditMode || hasExistingActiveAssignment;
   const [formValues, setFormValues] = useState(() => ({
     ...DEFAULT_VALUES,
     ...(initialValues
@@ -96,18 +107,22 @@ export default function TenantForm({
 
   useEffect(() => {
     if (selectedFlatParam) {
+      const nextFlatId = selectedFlatParam.id || selectedFlatParam.flatNumber;
       setFormValues((prev) => ({
         ...prev,
-        flatId: selectedFlatParam.id || selectedFlatParam.flatNumber,
+        flatId: nextFlatId,
         flatNumber: selectedFlatParam.flatNumber || '',
         monthlyRent:
-          !prev.monthlyRent && selectedFlatParam.monthlyRent
+          nextFlatId !== prev.flatId && selectedFlatParam.monthlyRent
+            ? String(selectedFlatParam.monthlyRent)
+            : !prev.monthlyRent && selectedFlatParam.monthlyRent
             ? String(selectedFlatParam.monthlyRent)
             : prev.monthlyRent,
       }));
       setErrors((prev) => {
         const next = { ...prev };
         delete next.flat;
+        delete next.monthlyRent;
         return next;
       });
     }
@@ -125,6 +140,7 @@ export default function TenantForm({
   };
 
   const handleFlatPress = () => {
+    if (isEditMode || loading) return;
     if (!formValues.propertyId && !formValues.propertyName) {
       setErrors((prev) => ({
         ...prev,
@@ -141,7 +157,8 @@ export default function TenantForm({
   };
 
   const handleSubmit = () => {
-    const result = validateTenantForm(formValues);
+    if (loading) return;
+    const result = validateTenantForm(formValues, { requireAssignment });
     if (!result.isValid) {
       setErrors(result.errors);
       return;
@@ -155,8 +172,9 @@ export default function TenantForm({
         email: formValues.email.trim(),
         emergencyContact: formValues.emergencyContact.trim(),
         joiningDate: formValues.joiningDate.trim(),
-        monthlyRent: Number(formValues.monthlyRent),
-        securityDeposit: Number(formValues.securityDeposit),
+        monthlyRent: formValues.monthlyRent !== '' ? Number(formValues.monthlyRent) : undefined,
+        securityDeposit:
+          formValues.securityDeposit !== '' ? Number(formValues.securityDeposit) : 0,
       });
     }
   };
@@ -175,6 +193,18 @@ export default function TenantForm({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+        {submitError ? (
+          <View style={styles.submitErrorBox} accessibilityRole="alert">
+            <Ionicons
+              name="alert-circle-outline"
+              size={18}
+              color={COLORS.error}
+              style={styles.submitErrorIcon}
+            />
+            <Text style={styles.submitErrorText}>{submitError}</Text>
+          </View>
+        ) : null}
+
         <SectionHeader title="Personal Information" />
         <View style={styles.card}>
           <CustomInput
@@ -221,13 +251,15 @@ export default function TenantForm({
         <View style={styles.card}>
           {/* Property Selection */}
           <Text style={styles.selectorLabel}>
-            Property Selection <Text style={styles.requiredMark}>*</Text>
+            Property Selection {requireAssignment ? <Text style={styles.requiredMark}>*</Text> : null}
           </Text>
           <TouchableOpacity
             style={[
               styles.selectorBox,
+              isEditMode || loading ? styles.selectorDisabled : null,
               errors.property ? styles.selectorBoxError : null,
             ]}
+            disabled={isEditMode || loading}
             onPress={() =>
               typeof onSelectProperty === 'function' &&
               onSelectProperty(formValues.propertyId)
@@ -250,10 +282,18 @@ export default function TenantForm({
                 ]}
                 numberOfLines={1}
               >
-                {hasProperty ? formValues.propertyName : 'Tap to select property'}
+                {hasProperty
+                  ? formValues.propertyName
+                  : isEditMode
+                  ? 'No active property assignment'
+                  : 'Tap to select property'}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={COLORS.secondaryText} />
+            {!isEditMode ? (
+              <Ionicons name="chevron-forward" size={18} color={COLORS.secondaryText} />
+            ) : (
+              <Ionicons name="lock-closed-outline" size={16} color={COLORS.mutedText} />
+            )}
           </TouchableOpacity>
           {errors.property ? (
             <Text style={styles.errorText}>{errors.property}</Text>
@@ -261,14 +301,15 @@ export default function TenantForm({
 
           {/* Flat Selection */}
           <Text style={[styles.selectorLabel, styles.selectorSpacing]}>
-            Flat Selection <Text style={styles.requiredMark}>*</Text>
+            Flat Selection {requireAssignment ? <Text style={styles.requiredMark}>*</Text> : null}
           </Text>
           <TouchableOpacity
             style={[
               styles.selectorBox,
-              !hasProperty ? styles.selectorDisabled : null,
+              !hasProperty || isEditMode || loading ? styles.selectorDisabled : null,
               errors.flat ? styles.selectorBoxError : null,
             ]}
+            disabled={isEditMode || loading}
             onPress={handleFlatPress}
             activeOpacity={0.8}
             accessibilityRole="button"
@@ -290,31 +331,43 @@ export default function TenantForm({
               >
                 {hasFlat
                   ? `Flat ${formValues.flatNumber}`
+                  : isEditMode
+                  ? 'No active flat assignment'
                   : hasProperty
                   ? 'Tap to select vacant flat'
                   : 'Select a property first'}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={COLORS.secondaryText} />
+            {!isEditMode ? (
+              <Ionicons name="chevron-forward" size={18} color={COLORS.secondaryText} />
+            ) : (
+              <Ionicons name="lock-closed-outline" size={16} color={COLORS.mutedText} />
+            )}
           </TouchableOpacity>
+          {isEditMode ? (
+            <Text style={styles.lockHint}>
+              Flat assignment history is preserved. Use End Tenancy on Tenant Details to move out or reassign.
+            </Text>
+          ) : null}
           {errors.flat ? <Text style={styles.errorText}>{errors.flat}</Text> : null}
 
           <View style={styles.fieldTopGap}>
             <CustomInput
               label="Joining Date"
-              required
+              required={requireAssignment}
               value={formValues.joiningDate}
               onChangeText={(text) => updateField('joiningDate', text)}
               placeholder="YYYY-MM-DD (e.g., 2026-12-01)"
               maxLength={10}
               error={errors.joiningDate}
+              editable={!loading}
             />
           </View>
 
           <View style={styles.rowFields}>
             <CustomInput
               label="Monthly Rent (₹)"
-              required
+              required={requireAssignment}
               value={formValues.monthlyRent}
               onChangeText={(text) =>
                 updateField('monthlyRent', text.replace(/[^0-9.]/g, ''))
@@ -322,6 +375,7 @@ export default function TenantForm({
               placeholder="e.g., 18500"
               keyboardType="numeric"
               error={errors.monthlyRent}
+              editable={!loading}
               helperText={
                 Number(formValues.monthlyRent) > 0
                   ? formatINR(formValues.monthlyRent)
@@ -331,7 +385,7 @@ export default function TenantForm({
             />
             <CustomInput
               label="Security Deposit (₹)"
-              required
+              required={requireAssignment}
               value={formValues.securityDeposit}
               onChangeText={(text) =>
                 updateField('securityDeposit', text.replace(/[^0-9.]/g, ''))
@@ -339,6 +393,7 @@ export default function TenantForm({
               placeholder="e.g., 50000"
               keyboardType="numeric"
               error={errors.securityDeposit}
+              editable={!loading}
               helperText={
                 formValues.securityDeposit !== '' &&
                 Number(formValues.securityDeposit) >= 0
@@ -389,12 +444,15 @@ export default function TenantForm({
             title="Cancel"
             variant="outlined"
             onPress={onCancel}
+            disabled={loading}
             style={styles.actionButton}
           />
           <CustomButton
             title={submitLabel}
             variant="primary"
             onPress={handleSubmit}
+            loading={loading}
+            disabled={loading}
             style={styles.actionButton}
           />
         </View>
@@ -464,6 +522,31 @@ const styles = StyleSheet.create({
   errorText: {
     ...TYPOGRAPHY.caption,
     color: COLORS.error,
+    marginTop: SPACING.XS,
+  },
+  submitErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.errorSoft,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.LG,
+  },
+  submitErrorIcon: {
+    marginRight: SPACING.SM,
+  },
+  submitErrorText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '600',
+    flex: 1,
+  },
+  lockHint: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.secondaryText,
     marginTop: SPACING.XS,
   },
   fieldTopGap: {

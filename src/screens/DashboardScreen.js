@@ -10,7 +10,7 @@ import {
   StatusBadge,
 } from '../components';
 import { APP_DISPLAY_NAME, CURRENCY } from '../constants/appConfig';
-import { getPropertyStatistics } from '../database';
+import { getPropertyStatistics, getTenantStatistics } from '../database';
 import { STACK_ROUTES, TAB_ROUTES } from '../navigation/routes';
 import {
   COLORS,
@@ -38,11 +38,12 @@ const BAR_TRACK_HEIGHT = 96;
  */
 export default function DashboardScreen({ navigation, dashboardData }) {
   const [showRemindersNotice, setShowRemindersNotice] = useState(false);
-  const [propertySummary, setPropertySummary] = useState({
+  const [portfolioSummary, setPortfolioSummary] = useState({
     totalProperties: 0,
     totalFlats: 0,
     occupiedFlats: 0,
     vacantFlats: 0,
+    activeTenants: 0,
     occupancyPercentage: 0,
   });
 
@@ -50,35 +51,39 @@ export default function DashboardScreen({ navigation, dashboardData }) {
   const currentDateLabel = useMemo(() => formatFullDate(today), [today]);
   const currentMonthLabel = useMemo(() => formatMonthYear(today), [today]);
 
-  const loadPropertySummary = useCallback(async () => {
+  const loadPortfolioSummary = useCallback(async () => {
     if (dashboardData) return;
     try {
-      const summary = await getPropertyStatistics();
-      setPropertySummary({
-        totalProperties: summary.totalProperties,
-        totalFlats: summary.totalFlats,
-        occupiedFlats: summary.occupiedFlats,
-        vacantFlats: summary.vacantFlats,
-        occupancyPercentage: summary.occupancyPercentage,
+      const [propSummary, tenantSummary] = await Promise.all([
+        getPropertyStatistics(),
+        getTenantStatistics(),
+      ]);
+      setPortfolioSummary({
+        totalProperties: propSummary.totalProperties,
+        totalFlats: propSummary.totalFlats,
+        occupiedFlats: propSummary.occupiedFlats,
+        vacantFlats: propSummary.vacantFlats,
+        activeTenants: tenantSummary.activeTenants,
+        occupancyPercentage: propSummary.occupancyPercentage,
       });
     } catch {
-      // Preserve zero-state property summary gracefully if read fails
+      // Preserve zero-state summary gracefully if read fails
     }
   }, [dashboardData]);
 
   useEffect(() => {
-    loadPropertySummary();
-  }, [loadPropertySummary]);
+    loadPortfolioSummary();
+  }, [loadPortfolioSummary]);
 
   useEffect(() => {
     if (!navigation || typeof navigation.addListener !== 'function') {
       return undefined;
     }
     const unsubscribe = navigation.addListener('focus', () => {
-      loadPropertySummary();
+      loadPortfolioSummary();
     });
     return unsubscribe;
-  }, [navigation, loadPropertySummary]);
+  }, [navigation, loadPortfolioSummary]);
 
   const data = useMemo(() => {
     if (dashboardData) {
@@ -89,13 +94,14 @@ export default function DashboardScreen({ navigation, dashboardData }) {
       ...emptyBase,
       stats: {
         ...emptyBase.stats,
-        totalProperties: propertySummary.totalProperties,
-        totalFlats: propertySummary.totalFlats,
-        occupiedFlats: propertySummary.occupiedFlats,
-        vacantFlats: propertySummary.vacantFlats,
+        totalProperties: portfolioSummary.totalProperties,
+        totalFlats: portfolioSummary.totalFlats,
+        occupiedFlats: portfolioSummary.occupiedFlats,
+        vacantFlats: portfolioSummary.vacantFlats,
+        activeTenants: portfolioSummary.activeTenants,
       },
     };
-  }, [dashboardData, today, propertySummary]);
+  }, [dashboardData, today, portfolioSummary]);
 
   const { stats, upcomingPayments, recentTransactions, monthlyCollections } = data;
   const totalFlatsCount = Math.max(0, Number(stats.totalFlats) || 0);

@@ -15,13 +15,24 @@ const FLAT_SELECT = `
   SELECT
     f.*,
     p.property_name AS property_name,
-    t.full_name AS tenant_name
+    ta.id AS active_assignment_id,
+    ta.tenant_id AS active_tenant_id,
+    COALESCE(t.full_name, ag_t.full_name) AS tenant_name,
+    CASE
+      WHEN ta.id IS NOT NULL THEN 'occupied'
+      WHEN LOWER(COALESCE(f.status, 'vacant')) = 'occupied' THEN 'vacant'
+      ELSE LOWER(COALESCE(f.status, 'vacant'))
+    END AS resolved_status
   FROM ${TABLE_NAMES.FLATS} f
   INNER JOIN ${TABLE_NAMES.PROPERTIES} p ON p.id = f.property_id
+  LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
+    ON ta.flat_id = f.id AND LOWER(ta.status) = 'active'
+  LEFT JOIN ${TABLE_NAMES.TENANTS} t
+    ON t.id = ta.tenant_id
   LEFT JOIN ${TABLE_NAMES.AGREEMENTS} a
     ON a.flat_id = f.id AND LOWER(a.status) = 'active'
-  LEFT JOIN ${TABLE_NAMES.TENANTS} t
-    ON t.id = a.tenant_id
+  LEFT JOIN ${TABLE_NAMES.TENANTS} ag_t
+    ON ag_t.id = a.tenant_id
 `;
 
 function escapeLikePattern(value = '') {
@@ -35,17 +46,32 @@ function assertValidId(id, label = 'flat ID') {
   return id.trim();
 }
 
+function buildStatusWhereClause(status = 'All', params = []) {
+  const normalized = String(status || 'All').trim().toLowerCase();
+  if (!normalized || normalized === 'all') {
+    return null;
+  }
+  if (normalized === 'occupied') {
+    return 'ta.id IS NOT NULL';
+  }
+  if (normalized === 'vacant') {
+    return "ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied')";
+  }
+  params.push(normalized);
+  return "ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) = ?";
+}
+
+function formatValidationMessage(errors = {}) {
+  const firstError = Object.values(errors).find(Boolean);
+  return firstError || 'Please complete all required flat fields correctly.';
+}
+
 function formatStatusLabel(status = 'vacant') {
   const normalized = String(status || 'vacant').trim().toLowerCase();
   if (normalized === 'occupied') return 'Occupied';
   if (normalized === 'maintenance') return 'Maintenance';
   if (normalized === 'inactive') return 'Inactive';
   return 'Vacant';
-}
-
-function formatValidationMessage(errors = {}) {
-  const firstError = Object.values(errors).find(Boolean);
-  return firstError || 'Please complete all required flat fields correctly.';
 }
 
 function normalizeFlatPayload(input = {}, fallback = {}) {
@@ -97,6 +123,8 @@ function normalizeFlatPayload(input = {}, fallback = {}) {
 export function mapFlatRow(row) {
   if (!row) return null;
 
+  const effectiveStatus = row.resolved_status ?? row.status ?? 'vacant';
+
   return {
     id: row.id,
     propertyId: row.property_id,
@@ -107,9 +135,11 @@ export function mapFlatRow(row) {
     bedrooms: Math.max(0, Number(row.bedrooms) || 0),
     bathrooms: Math.max(0, Number(row.bathrooms) || 0),
     description: row.description || '',
-    status: formatStatusLabel(row.status),
-    rawStatus: String(row.status || 'vacant').toLowerCase(),
+    status: formatStatusLabel(effectiveStatus),
+    rawStatus: String(effectiveStatus).toLowerCase(),
+    tenantId: row.active_tenant_id || '',
     tenantName: row.tenant_name || '',
+    activeAssignmentId: row.active_assignment_id || '',
     createdAt: row.created_at || '',
     updatedAt: row.updated_at || '',
   };
@@ -196,9 +226,9 @@ export async function getAllFlats({ status = 'All' } = {}) {
   const params = [];
   const clauses = [];
 
-  if (status && String(status).toLowerCase() !== 'all') {
-    clauses.push('LOWER(f.status) = LOWER(?)');
-    params.push(String(status).trim());
+  const statusClause = buildStatusWhereClause(status, params);
+  if (statusClause) {
+    clauses.push(statusClause);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -219,9 +249,9 @@ export async function getFlatsByPropertyId(propertyId, { status = 'All' } = {}) 
   const params = [validPropertyId];
   const clauses = ['f.property_id = ?'];
 
-  if (status && String(status).toLowerCase() !== 'all') {
-    clauses.push('LOWER(f.status) = LOWER(?)');
-    params.push(String(status).trim());
+  const statusClause = buildStatusWhereClause(status, params);
+  if (statusClause) {
+    clauses.push(statusClause);
   }
 
   const rows = await executeQuery(
@@ -269,9 +299,9 @@ export async function searchFlats({
     params.push(String(propertyId).trim());
   }
 
-  if (status && String(status).toLowerCase() !== 'all') {
-    clauses.push('LOWER(f.status) = LOWER(?)');
-    params.push(String(status).trim());
+  const statusClause = buildStatusWhereClause(status, params);
+  if (statusClause) {
+    clauses.push(statusClause);
   }
 
   if (trimmedQuery) {
@@ -281,7 +311,7 @@ export async function searchFlats({
         OR CAST(f.floor_number AS TEXT) LIKE ? ESCAPE '\\'
         OR f.description LIKE ? ESCAPE '\\'
         OR p.property_name LIKE ? ESCAPE '\\'
-        OR COALESCE(t.full_name, '') LIKE ? ESCAPE '\\')`
+        OR COALESCE(t.full_name, ag_t.full_name, '') LIKE ? ESCAPE '\\')`
     );
     params.push(pattern, pattern, pattern, pattern, pattern);
   }
@@ -323,7 +353,12 @@ export async function updateFlat(flatId, updates = {}) {
         throw new Error('Target property does not exist.');
       }
 
-      const [linkedAgreements, linkedPayments] = await Promise.all([
+      const [linkedAssignments, linkedAgreements, linkedPayments] = await Promise.all([
+        queryFirst(
+          `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} WHERE flat_id = ?;`,
+          [id],
+          txn
+        ),
         queryFirst(
           `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.AGREEMENTS} WHERE flat_id = ?;`,
           [id],
@@ -337,11 +372,12 @@ export async function updateFlat(flatId, updates = {}) {
       ]);
       if (
         existing.rawStatus === 'occupied' ||
+        (Number(linkedAssignments?.count) || 0) > 0 ||
         (Number(linkedAgreements?.count) || 0) > 0 ||
         (Number(linkedPayments?.count) || 0) > 0
       ) {
         throw new Error(
-          'Cannot move a flat to another property while it is occupied or linked to agreements or payments.'
+          'Cannot move a flat to another property while it is occupied or linked to tenant assignments, agreements, or payments.'
         );
       }
 
@@ -362,12 +398,12 @@ export async function updateFlat(flatId, updates = {}) {
       const requestedStatus = String(updates.status || '').trim().toLowerCase();
       if (requestedStatus !== nextStatus) {
         if (requestedStatus === 'occupied') {
-          const activeAgreement = await queryFirst(
-            `SELECT id FROM ${TABLE_NAMES.AGREEMENTS} WHERE flat_id = ? AND LOWER(status) = 'active' LIMIT 1;`,
+          const activeAssignment = await queryFirst(
+            `SELECT id FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} WHERE flat_id = ? AND LOWER(status) = 'active' LIMIT 1;`,
             [id],
             txn
           );
-          if (!activeAgreement) {
+          if (!activeAssignment) {
             throw new Error(
               'Flats cannot be marked occupied without an active tenant assignment.'
             );
@@ -441,7 +477,12 @@ export async function deleteFlat(flatId) {
       throw new Error('Flat record not found.');
     }
 
-    const [agreementsRow, paymentsRow] = await Promise.all([
+    const [assignmentsRow, agreementsRow, paymentsRow] = await Promise.all([
+      queryFirst(
+        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} WHERE flat_id = ?;`,
+        [id],
+        txn
+      ),
       queryFirst(
         `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.AGREEMENTS} WHERE flat_id = ?;`,
         [id],
@@ -456,7 +497,9 @@ export async function deleteFlat(flatId) {
 
     const blockers = [];
     if (existing.rawStatus === 'occupied') {
-      blockers.push('an occupied tenant assignment');
+      blockers.push('an active tenant assignment');
+    } else if ((Number(assignmentsRow?.count) || 0) > 0) {
+      blockers.push(`${Number(assignmentsRow.count)} historical tenant assignment record(s)`);
     }
     const agreementCount = Number(agreementsRow?.count) || 0;
     const paymentCount = Number(paymentsRow?.count) || 0;
@@ -497,19 +540,21 @@ export async function getFlatStatistics(propertyId = null) {
   let whereSql = '';
 
   if (propertyId && String(propertyId).trim()) {
-    whereSql = 'WHERE property_id = ?';
+    whereSql = 'WHERE f.property_id = ?';
     params.push(String(propertyId).trim());
   }
 
   const row = await queryFirst(
     `SELECT
        COUNT(*) AS total_flats,
-       COALESCE(SUM(CASE WHEN LOWER(status) = 'occupied' THEN 1 ELSE 0 END), 0) AS occupied_flats,
-       COALESCE(SUM(CASE WHEN LOWER(status) = 'vacant' THEN 1 ELSE 0 END), 0) AS vacant_flats,
-       COALESCE(SUM(CASE WHEN LOWER(status) = 'maintenance' THEN 1 ELSE 0 END), 0) AS maintenance_flats,
-       COALESCE(SUM(CASE WHEN LOWER(status) = 'inactive' THEN 1 ELSE 0 END), 0) AS inactive_flats,
-       COALESCE(SUM(CASE WHEN LOWER(COALESCE(status, 'vacant')) != 'inactive' THEN COALESCE(monthly_rent, 0) ELSE 0 END), 0) AS expected_monthly_rent
-     FROM ${TABLE_NAMES.FLATS}
+       COALESCE(SUM(CASE WHEN ta.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS occupied_flats,
+       COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied') THEN 1 ELSE 0 END), 0) AS vacant_flats,
+       COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(f.status) = 'maintenance' THEN 1 ELSE 0 END), 0) AS maintenance_flats,
+       COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(f.status) = 'inactive' THEN 1 ELSE 0 END), 0) AS inactive_flats,
+       COALESCE(SUM(CASE WHEN LOWER(COALESCE(f.status, 'vacant')) != 'inactive' THEN COALESCE(f.monthly_rent, 0) ELSE 0 END), 0) AS expected_monthly_rent
+     FROM ${TABLE_NAMES.FLATS} f
+     LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
+       ON ta.flat_id = f.id AND LOWER(ta.status) = 'active'
      ${whereSql};`,
     params
   );

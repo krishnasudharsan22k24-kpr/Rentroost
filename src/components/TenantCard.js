@@ -26,13 +26,21 @@ export default function TenantCard({ tenant = {}, onPress, style }) {
     fullName = 'Unnamed Tenant',
     mobile = '',
     email = '',
-    propertyName = 'Unassigned Property',
-    flatNumber = '—',
+    propertyName = '',
+    flatNumber = '',
+    lastPropertyName = '',
+    lastFlatNumber = '',
     monthlyRent = 0,
     status = 'Active',
   } = tenant;
 
   const initials = getInitials(fullName);
+  const hasCurrentUnit = Boolean(propertyName && flatNumber && flatNumber !== '—');
+  const unitSummary = hasCurrentUnit
+    ? `${propertyName} • Flat ${flatNumber}`
+    : lastPropertyName && lastFlatNumber
+    ? `Former: ${lastPropertyName} • Flat ${lastFlatNumber}`
+    : propertyName || 'No flat currently assigned';
 
   return (
     <TouchableOpacity
@@ -41,7 +49,7 @@ export default function TenantCard({ tenant = {}, onPress, style }) {
       disabled={typeof onPress !== 'function'}
       activeOpacity={0.86}
       accessibilityRole={typeof onPress === 'function' ? 'button' : 'none'}
-      accessibilityLabel={`${fullName}, ${propertyName}, Flat ${flatNumber}`}
+      accessibilityLabel={`${fullName}, ${unitSummary}`}
     >
       <View style={styles.topRow}>
         <View style={styles.avatarCircle}>
@@ -91,7 +99,7 @@ export default function TenantCard({ tenant = {}, onPress, style }) {
               style={styles.metaIcon}
             />
             <Text style={styles.propertyText} numberOfLines={1}>
-              {propertyName} • Flat {flatNumber}
+              {unitSummary}
             </Text>
           </View>
         </View>

@@ -1,55 +1,122 @@
-import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   CustomButton,
   EmptyState,
   Header,
+  LoadingIndicator,
   SearchBar,
   SectionHeader,
-  StatusBadge,
   TenantCard,
 } from '../components';
+import { searchTenants } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 const FILTER_OPTIONS = ['All', 'Active', 'Inactive'];
 
 /**
- * Tenant directory screen with search, Active/Inactive filters,
- * profile cards, empty state, and navigation to AddTenant and TenantDetails.
+ * SQLite-backed tenant directory screen with search, Active/Inactive filters,
+ * pull-to-refresh, focus reload, profile cards, and Add/Details navigation.
  */
-export default function TenantsScreen({ navigation, route, tenants }) {
+export default function TenantsScreen({ navigation, route, tenants: propOverride }) {
+  const controlledList = Array.isArray(propOverride)
+    ? propOverride
+    : Array.isArray(route?.params?.tenants)
+    ? route.params.tenants
+    : null;
+  const isControlled = Array.isArray(controlledList);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
+  const [tenantList, setTenantList] = useState(isControlled ? controlledList : []);
+  const [loading, setLoading] = useState(!isControlled);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  const tenantList = useMemo(() => {
-    if (Array.isArray(tenants)) return tenants;
-    if (Array.isArray(route?.params?.tenants)) return route.params.tenants;
-    return [];
-  }, [tenants, route?.params?.tenants]);
+  const requestSeqRef = useRef(0);
+  const hasLoadedRef = useRef(false);
+  const filterStateRef = useRef({ searchQuery, activeFilter });
+  filterStateRef.current = { searchQuery, activeFilter };
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredTenants = useMemo(() => {
-    return tenantList.filter((item) => {
-      const status = String(item.status || 'Active');
-      const matchesFilter =
-        activeFilter === 'All' ||
-        status.toLowerCase() === activeFilter.toLowerCase();
-      if (!matchesFilter) return false;
+  const loadTenants = useCallback(
+    async (
+      queryText = filterStateRef.current.searchQuery,
+      statusFilter = filterStateRef.current.activeFilter,
+      { isRefresh = false } = {}
+    ) => {
+      if (isControlled) {
+        setLoading(false);
+        return;
+      }
 
-      if (!normalizedQuery) return true;
-      return [
-        item.fullName,
-        item.mobile,
-        item.propertyName,
-        item.flatNumber !== undefined ? `flat ${item.flatNumber}` : '',
-        item.flatNumber,
-      ]
-        .filter(Boolean)
-        .some((field) => String(field).toLowerCase().includes(normalizedQuery));
+      const seq = ++requestSeqRef.current;
+      if (isRefresh) {
+        setRefreshing(true);
+      } else if (!hasLoadedRef.current) {
+        setLoading(true);
+      }
+      setErrorMessage('');
+
+      try {
+        const rows = await searchTenants({
+          query: queryText,
+          status: statusFilter,
+        });
+
+        if (seq === requestSeqRef.current) {
+          hasLoadedRef.current = true;
+          setTenantList(rows);
+        }
+      } catch (error) {
+        if (seq === requestSeqRef.current) {
+          setErrorMessage(
+            error?.message || 'Unable to load tenants from SQLite database.'
+          );
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [isControlled, controlledList]
+  );
+
+  const incomingSuccess = route?.params?.successMessage;
+  useEffect(() => {
+    if (incomingSuccess) {
+      setFeedbackMessage(incomingSuccess);
+      navigation?.setParams?.({ successMessage: undefined });
+    }
+  }, [incomingSuccess, navigation]);
+
+  useEffect(() => {
+    loadTenants(searchQuery, activeFilter);
+  }, [searchQuery, activeFilter, loadTenants]);
+
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function') {
+      return undefined;
+    }
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadTenants(
+        filterStateRef.current.searchQuery,
+        filterStateRef.current.activeFilter
+      );
     });
-  }, [tenantList, activeFilter, normalizedQuery]);
+    return unsubscribe;
+  }, [navigation, loadTenants]);
 
   const goTo = (routeName, params) => {
     if (navigation && typeof navigation.navigate === 'function') {
@@ -61,6 +128,30 @@ export default function TenantsScreen({ navigation, route, tenants }) {
     setSearchQuery('');
     setActiveFilter('All');
   };
+
+  const displayedTenants = useMemo(() => {
+    if (!isControlled) return tenantList;
+    const q = String(searchQuery || '').trim().toLowerCase();
+    return controlledList.filter((item) => {
+      const st = String(item.status || 'Active');
+      const matchesFilter =
+        activeFilter === 'All' ||
+        st.toLowerCase() === activeFilter.toLowerCase();
+      if (!matchesFilter) return false;
+      if (!q) return true;
+      return [
+        item.fullName,
+        item.mobile,
+        item.propertyName,
+        item.flatNumber !== undefined ? `flat ${item.flatNumber}` : '',
+        item.flatNumber,
+      ]
+        .filter(Boolean)
+        .some((field) => String(field).toLowerCase().includes(q));
+    });
+  }, [isControlled, controlledList, tenantList, searchQuery, activeFilter]);
+
+  const hasFiltersActive = Boolean(searchQuery.trim()) || activeFilter !== 'All';
 
   return (
     <View style={styles.screen}>
@@ -86,7 +177,55 @@ export default function TenantsScreen({ navigation, route, tenants }) {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() =>
+              loadTenants(searchQuery, activeFilter, { isRefresh: true })
+            }
+            colors={[COLORS.primaryNavy]}
+            tintColor={COLORS.primaryNavy}
+          />
+        }
       >
+        {feedbackMessage ? (
+          <View style={styles.successBanner} accessibilityRole="text">
+            <Ionicons
+              name="checkmark-circle-outline"
+              size={18}
+              color={COLORS.success}
+              style={styles.bannerIcon}
+            />
+            <Text style={styles.successBannerText}>{feedbackMessage}</Text>
+            <TouchableOpacity
+              onPress={() => setFeedbackMessage('')}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss notification"
+            >
+              <Text style={styles.dismissText}>Dismiss</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {errorMessage ? (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Ionicons
+              name="alert-circle-outline"
+              size={18}
+              color={COLORS.error}
+              style={styles.bannerIcon}
+            />
+            <Text style={styles.errorBannerText}>{errorMessage}</Text>
+            <TouchableOpacity
+              onPress={() => loadTenants(searchQuery, activeFilter)}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading tenants"
+            >
+              <Text style={styles.retryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         <SearchBar
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -131,58 +270,42 @@ export default function TenantsScreen({ navigation, route, tenants }) {
 
         <SectionHeader
           title="Tenant Directory"
-          subtitle={`${filteredTenants.length} ${
-            filteredTenants.length === 1 ? 'tenant' : 'tenants'
+          subtitle={`${displayedTenants.length} ${
+            displayedTenants.length === 1 ? 'tenant' : 'tenants'
           }`}
         />
 
-        {filteredTenants.length > 0 ? (
-          filteredTenants.map((tenant, idx) => (
+        {loading ? (
+          <LoadingIndicator message="Loading saved tenants..." />
+        ) : displayedTenants.length > 0 ? (
+          displayedTenants.map((tenant, idx) => (
             <TenantCard
               key={tenant.id || `tenant-${idx}`}
               tenant={tenant}
               onPress={() =>
-                goTo(STACK_ROUTES.TENANT_DETAILS, { tenant })
+                goTo(STACK_ROUTES.TENANT_DETAILS, {
+                  tenantId: tenant.id,
+                  tenant,
+                })
               }
             />
           ))
-        ) : tenantList.length === 0 ? (
-          <>
-            <EmptyState
-              iconName="people-outline"
-              title="No tenants found."
-              description="Tenant profiles will appear here once SQLite storage is integrated in Module 12."
-              actionLabel="Add Tenant"
-              onActionPress={() => goTo(STACK_ROUTES.ADD_TENANT)}
-              style={styles.emptyCard}
-            />
-
-            <View style={styles.prototypeCard}>
-              <View style={styles.prototypeHeader}>
-                <Text style={styles.prototypeTitle}>Pre-Database UI Preview</Text>
-                <StatusBadge status="In Progress" label="UI Prototype" size="sm" />
-              </View>
-              <Text style={styles.prototypeBody}>
-                Inspect the Tenant Details, Edit Tenant, Payments, and Agreements
-                navigation flow prior to SQLite integration.
-              </Text>
-              <CustomButton
-                title="Preview Tenant Details Flow"
-                variant="outlined"
-                onPress={() =>
-                  goTo(STACK_ROUTES.TENANT_DETAILS, { isPrototypePreview: true })
-                }
-                fullWidth
-              />
-            </View>
-          </>
-        ) : (
+        ) : hasFiltersActive ? (
           <EmptyState
             iconName="search"
             title="No matching tenants"
             description="No tenant profiles matched your search or status filter."
             actionLabel="Reset Filters"
             onActionPress={handleResetFilters}
+            style={styles.emptyCard}
+          />
+        ) : (
+          <EmptyState
+            iconName="people-outline"
+            title="No tenants found."
+            description="Register a tenant and assign them to a vacant flat to track rent and occupancy."
+            actionLabel="Add Tenant"
+            onActionPress={() => goTo(STACK_ROUTES.ADD_TENANT)}
             style={styles.emptyCard}
           />
         )}
@@ -215,6 +338,53 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontWeight: '700',
     marginLeft: 2,
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.successSoft,
+    borderWidth: 1,
+    borderColor: COLORS.success,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.MD,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.errorSoft,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.MD,
+  },
+  bannerIcon: {
+    marginRight: SPACING.SM,
+  },
+  successBannerText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryText,
+    fontWeight: '600',
+    flex: 1,
+  },
+  errorBannerText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '600',
+    flex: 1,
+  },
+  dismissText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.success,
+    fontWeight: '700',
+    marginLeft: SPACING.SM,
+  },
+  retryText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '700',
+    marginLeft: SPACING.SM,
   },
   searchSpacing: {
     marginBottom: SPACING.MD,
@@ -249,25 +419,6 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.XL,
   },
   emptyCard: {
-    marginBottom: SPACING.LG,
-  },
-  prototypeCard: {
-    ...COMPONENT_STYLES.whiteCard,
-    backgroundColor: COLORS.surfaceAlt,
-    marginBottom: SPACING.XXL,
-  },
-  prototypeHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: SPACING.SM,
-  },
-  prototypeTitle: {
-    ...TYPOGRAPHY.cardTitle,
-    color: COLORS.primaryNavy,
-  },
-  prototypeBody: {
-    ...TYPOGRAPHY.bodySecondary,
     marginBottom: SPACING.LG,
   },
 });

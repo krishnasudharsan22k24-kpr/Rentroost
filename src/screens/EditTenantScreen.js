@@ -1,25 +1,117 @@
-import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { CustomButton, Header, TenantForm } from '../components';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { EmptyState, Header, LoadingIndicator, TenantForm } from '../components';
+import { getTenantById, updateTenantAndAssignment } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
-import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
+import { COMPONENT_STYLES, SPACING } from '../styles/theme';
 
 /**
- * Tenant edit screen reusing TenantForm with prefilled route/prop values.
+ * SQLite-backed tenant edit screen preserving historical assignments and blocking
+ * direct unsafe property/flat reassignment.
  */
 export default function EditTenantScreen({ navigation, route, tenant: propTenant }) {
-  const initialTenant = propTenant || route?.params?.tenant || {};
-  const availableProperties = route?.params?.properties || [];
-  const availableFlats = route?.params?.flats || [];
-  const selectedPropertyParam = route?.params?.selectedProperty || null;
-  const selectedFlatParam = route?.params?.selectedFlat || null;
+  const incomingTenant = propTenant || route?.params?.tenant || null;
+  const tenantId = route?.params?.tenantId || incomingTenant?.id || '';
 
-  const [validatedChanges, setValidatedChanges] = useState(null);
+  const [tenantRecord, setTenantRecord] = useState(incomingTenant);
+  const [loading, setLoading] = useState(Boolean(tenantId) && !incomingTenant);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
+  const loadTenant = useCallback(async () => {
+    if (!tenantId) {
+      setLoading(false);
+      if (!incomingTenant) {
+        setLoadError('Tenant ID is missing.');
+      }
+      return;
+    }
+
+    if (!incomingTenant) {
+      setLoading(true);
+    }
+    setLoadError('');
+    try {
+      const saved = await getTenantById(tenantId);
+      if (!saved) {
+        if (!incomingTenant) {
+          setTenantRecord(null);
+          setLoadError('Tenant profile was not found in SQLite storage.');
+        }
+        return;
+      }
+      setTenantRecord(saved);
+    } catch (error) {
+      if (!incomingTenant) {
+        setLoadError(
+          error?.message || 'Unable to load tenant details from database.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [tenantId, incomingTenant]);
+
+  useEffect(() => {
+    loadTenant();
+  }, [loadTenant]);
 
   const handleBack = () => {
+    if (saving) return;
     if (navigation && typeof navigation.goBack === 'function') {
       navigation.goBack();
+    }
+  };
+
+  const handleSaveChanges = async (values) => {
+    if (saving || !tenantRecord?.id) return;
+    setSaving(true);
+    setSubmitError('');
+
+    try {
+      const updates = {
+        fullName: values.fullName,
+        mobile: values.mobile,
+        email: values.email,
+        emergencyContact: values.emergencyContact,
+        status: values.status,
+      };
+
+      if (tenantRecord.hasActiveAssignment) {
+        updates.joiningDate = values.joiningDate;
+        updates.monthlyRent = values.monthlyRent;
+        updates.securityDeposit = values.securityDeposit;
+      }
+
+      const updated = await updateTenantAndAssignment(tenantRecord.id, updates);
+      const successMessage = `Tenant "${updated.fullName}" updated successfully.`;
+
+      const routes = navigation?.getState?.()?.routes || [];
+      const prevRoute = routes[routes.length - 2];
+
+      if (
+        prevRoute?.name === STACK_ROUTES.TENANT_DETAILS &&
+        typeof navigation?.navigate === 'function'
+      ) {
+        navigation.navigate({
+          name: STACK_ROUTES.TENANT_DETAILS,
+          params: {
+            tenantId: updated.id,
+            tenant: updated,
+            successMessage,
+          },
+          merge: true,
+        });
+      } else {
+        handleBack();
+      }
+    } catch (error) {
+      setSubmitError(
+        error?.message || 'Unable to save tenant changes in SQLite database.'
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -27,64 +119,32 @@ export default function EditTenantScreen({ navigation, route, tenant: propTenant
     <View style={styles.screen}>
       <Header
         title="Edit Tenant"
-        subtitle={initialTenant.fullName || 'Update Tenant Profile'}
+        subtitle={tenantRecord?.fullName || 'Update Tenant Profile'}
         showBack
         onBackPress={handleBack}
       />
 
-      {validatedChanges ? (
-        <View style={styles.noticeWrapper}>
-          <View style={styles.noticeCard}>
-            <View style={styles.noticeIconBox}>
-              <Ionicons
-                name="information-circle-outline"
-                size={22}
-                color={COLORS.primaryNavy}
-              />
-            </View>
-            <Text style={styles.noticeTitle}>Changes Validated (UI Prototype)</Text>
-            <Text style={styles.noticeBody}>
-              Updates for &quot;{validatedChanges.fullName}&quot; passed validation.
-              Database updates will be connected in Module 12.
-            </Text>
-            <CustomButton
-              title="Continue Editing"
-              variant="outlined"
-              onPress={() => setValidatedChanges(null)}
-              fullWidth
-              style={styles.buttonGap}
-            />
-            <CustomButton
-              title="Back to Tenant Details"
-              variant="primary"
-              onPress={handleBack}
-              fullWidth
-            />
-          </View>
+      {loading ? (
+        <LoadingIndicator fullScreen message="Loading tenant profile..." />
+      ) : loadError || !tenantRecord ? (
+        <View style={styles.centerWrapper}>
+          <EmptyState
+            iconName="person-outline"
+            title="Unable to Load Tenant"
+            description={loadError || 'This tenant profile is unavailable.'}
+            actionLabel="Go Back"
+            onActionPress={handleBack}
+          />
         </View>
       ) : (
         <TenantForm
-          initialValues={initialTenant}
-          selectedPropertyParam={selectedPropertyParam}
-          selectedFlatParam={selectedFlatParam}
+          key={tenantRecord.updatedAt || tenantRecord.id}
+          initialValues={tenantRecord}
+          isEditMode
           submitLabel="Save Changes"
-          onSelectProperty={(selectedPropertyId) =>
-            navigation?.navigate(STACK_ROUTES.PROPERTY_SELECTION, {
-              returnRoute: STACK_ROUTES.EDIT_TENANT,
-              selectedPropertyId,
-              properties: availableProperties,
-            })
-          }
-          onSelectFlat={(property) =>
-            navigation?.navigate(STACK_ROUTES.FLAT_SELECTION, {
-              returnRoute: STACK_ROUTES.EDIT_TENANT,
-              property,
-              flats: availableFlats,
-              selectedFlatId: initialTenant.flatId || initialTenant.flatNumber,
-              allowOccupiedFlatId: initialTenant.flatId || initialTenant.flatNumber,
-            })
-          }
-          onSubmit={(values) => setValidatedChanges(values)}
+          loading={saving}
+          submitError={submitError}
+          onSubmit={handleSaveChanges}
           onCancel={handleBack}
         />
       )}
@@ -96,37 +156,9 @@ const styles = StyleSheet.create({
   screen: {
     ...COMPONENT_STYLES.screenContainer,
   },
-  noticeWrapper: {
+  centerWrapper: {
     flex: 1,
     padding: SPACING.LG,
     justifyContent: 'center',
-  },
-  noticeCard: {
-    ...COMPONENT_STYLES.whiteCard,
-    padding: SPACING.XL,
-    alignItems: 'center',
-  },
-  noticeIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.primaryNavySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.MD,
-  },
-  noticeTitle: {
-    ...TYPOGRAPHY.sectionHeading,
-    color: COLORS.primaryNavy,
-    marginBottom: SPACING.SM,
-    textAlign: 'center',
-  },
-  noticeBody: {
-    ...TYPOGRAPHY.bodySecondary,
-    textAlign: 'center',
-    marginBottom: SPACING.XL,
-  },
-  buttonGap: {
-    marginBottom: SPACING.MD,
   },
 });

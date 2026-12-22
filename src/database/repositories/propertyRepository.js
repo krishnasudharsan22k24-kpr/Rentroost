@@ -12,12 +12,14 @@ import { validatePropertyForm } from '../../utils/validators';
 const PROPERTY_AGGREGATE_SELECT = `
   SELECT
     p.*,
-    COUNT(f.id) AS added_flats_count,
-    COALESCE(SUM(CASE WHEN LOWER(f.status) = 'occupied' THEN 1 ELSE 0 END), 0) AS occupied_flats_count,
-    COALESCE(SUM(CASE WHEN LOWER(f.status) = 'vacant' THEN 1 ELSE 0 END), 0) AS vacant_flats_count,
+    COUNT(DISTINCT f.id) AS added_flats_count,
+    COALESCE(SUM(CASE WHEN ta.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS occupied_flats_count,
+    COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied') THEN 1 ELSE 0 END), 0) AS vacant_flats_count,
     COALESCE(SUM(CASE WHEN LOWER(COALESCE(f.status, 'vacant')) != 'inactive' THEN COALESCE(f.monthly_rent, 0) ELSE 0 END), 0) AS monthly_rental_value
   FROM ${TABLE_NAMES.PROPERTIES} p
   LEFT JOIN ${TABLE_NAMES.FLATS} f ON f.property_id = p.id
+  LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
+    ON ta.flat_id = f.id AND LOWER(ta.status) = 'active'
 `;
 
 function escapeLikePattern(value = '') {
@@ -272,6 +274,7 @@ export async function deleteProperty(propertyId) {
 
     const [
       occupiedRow,
+      assignmentsRow,
       agreementsRow,
       paymentsRow,
       maintenanceRow,
@@ -279,8 +282,16 @@ export async function deleteProperty(propertyId) {
       unassignedFlatsRow,
     ] = await Promise.all([
       queryFirst(
-        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.FLATS} WHERE property_id = ? AND LOWER(status) = 'occupied';`,
-        [id],
+        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS}
+         WHERE LOWER(status) = 'active'
+           AND (property_id = ? OR flat_id IN (SELECT id FROM ${TABLE_NAMES.FLATS} WHERE property_id = ?));`,
+        [id, id],
+        txn
+      ),
+      queryFirst(
+        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS}
+         WHERE property_id = ? OR flat_id IN (SELECT id FROM ${TABLE_NAMES.FLATS} WHERE property_id = ?);`,
+        [id, id],
         txn
       ),
       queryFirst(
@@ -315,13 +326,18 @@ export async function deleteProperty(propertyId) {
 
     const blockers = [];
     const occupiedCount = Number(occupiedRow?.count) || 0;
+    const totalAssignmentsCount = Number(assignmentsRow?.count) || 0;
+    const historicalAssignmentsCount = Math.max(0, totalAssignmentsCount - occupiedCount);
     const agreementsCount = Number(agreementsRow?.count) || 0;
     const paymentsCount = Number(paymentsRow?.count) || 0;
     const maintenanceCount = Number(maintenanceRow?.count) || 0;
     const expensesCount = Number(expensesRow?.count) || 0;
 
     if (occupiedCount > 0) {
-      blockers.push(`${occupiedCount} occupied flat(s) with active tenant assignment`);
+      blockers.push(`${occupiedCount} active tenant assignment(s)`);
+    }
+    if (historicalAssignmentsCount > 0) {
+      blockers.push(`${historicalAssignmentsCount} historical tenant assignment record(s)`);
     }
     if (agreementsCount > 0) {
       blockers.push(`${agreementsCount} rental agreement record(s)`);

@@ -4,12 +4,13 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 1;
+export const LATEST_SCHEMA_VERSION = 2;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
   FLATS: 'flats',
   TENANTS: 'tenants',
+  TENANT_ASSIGNMENTS: 'tenant_assignments',
   AGREEMENTS: 'agreements',
   DEPOSITS: 'deposits',
   PAYMENTS: 'payments',
@@ -226,5 +227,40 @@ export const MIGRATIONS = [
     version: 1,
     name: 'initial_rentroost_schema',
     statements: [...CREATE_TABLE_STATEMENTS, ...CREATE_INDEX_STATEMENTS],
+  },
+  {
+    version: 2,
+    name: 'add_tenant_assignments_table',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS tenant_assignments (
+        id TEXT PRIMARY KEY NOT NULL,
+        tenant_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        flat_id TEXT NOT NULL,
+        joining_date TEXT NOT NULL,
+        monthly_rent REAL NOT NULL CHECK(monthly_rent > 0),
+        security_deposit REAL NOT NULL DEFAULT 0 CHECK(security_deposit >= 0),
+        status TEXT NOT NULL DEFAULT 'active' CHECK(lower(status) IN ('active', 'completed', 'inactive')),
+        end_date TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK(end_date IS NULL OR end_date >= joining_date),
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (flat_id) REFERENCES flats(id) ON DELETE RESTRICT ON UPDATE CASCADE
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_assignments_active_flat
+        ON tenant_assignments(flat_id) WHERE lower(status) = 'active';`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_assignments_active_tenant
+        ON tenant_assignments(tenant_id) WHERE lower(status) = 'active';`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_assignments_tenant_id
+        ON tenant_assignments(tenant_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_assignments_property_id
+        ON tenant_assignments(property_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_assignments_flat_id
+        ON tenant_assignments(flat_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_assignments_status
+        ON tenant_assignments(status);`,
+    ],
   },
 ];

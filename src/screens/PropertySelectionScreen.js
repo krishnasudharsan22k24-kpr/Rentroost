@@ -1,38 +1,108 @@
-import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { EmptyState, Header, SearchBar, SectionHeader, StatusBadge } from '../components';
+import {
+  EmptyState,
+  Header,
+  LoadingIndicator,
+  SearchBar,
+  SectionHeader,
+  StatusBadge,
+} from '../components';
+import { getAllProperties, searchProperties } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 /**
- * Property selection screen used during tenant registration and editing.
- * Prepared to load persisted properties from SQLite in Modules 10-12.
+ * SQLite-backed property selection screen used during tenant registration.
  */
 export default function PropertySelectionScreen({
   navigation,
   route,
   properties: propItems,
 }) {
+  const controlledItems = Array.isArray(propItems)
+    ? propItems
+    : Array.isArray(route?.params?.properties)
+    ? route.params.properties
+    : null;
+  const isControlled = Array.isArray(controlledItems);
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [propertyList, setPropertyList] = useState(isControlled ? controlledItems : []);
+  const [loading, setLoading] = useState(!isControlled);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
   const returnRoute = route?.params?.returnRoute || STACK_ROUTES.ADD_TENANT;
   const selectedPropertyId = route?.params?.selectedPropertyId || '';
 
-  const propertyList = useMemo(() => {
-    if (Array.isArray(propItems)) return propItems;
-    if (Array.isArray(route?.params?.properties)) return route.params.properties;
-    return [];
-  }, [propItems, route?.params?.properties]);
+  const requestSeqRef = useRef(0);
+  const hasLoadedRef = useRef(false);
+  const queryRef = useRef(searchQuery);
+  queryRef.current = searchQuery;
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredProperties = useMemo(() => {
-    if (!normalizedQuery) return propertyList;
-    return propertyList.filter((item) =>
-      [item.name, item.city, item.address, item.propertyType]
-        .filter(Boolean)
-        .some((v) => String(v).toLowerCase().includes(normalizedQuery))
-    );
-  }, [propertyList, normalizedQuery]);
+  const loadProperties = useCallback(
+    async (queryText = queryRef.current, { isRefresh = false } = {}) => {
+      if (isControlled) {
+        setLoading(false);
+        return;
+      }
+
+      const seq = ++requestSeqRef.current;
+      if (isRefresh) {
+        setRefreshing(true);
+      } else if (!hasLoadedRef.current) {
+        setLoading(true);
+      }
+      setErrorMessage('');
+
+      try {
+        const trimmed = String(queryText || '').trim();
+        const rows = trimmed
+          ? await searchProperties(trimmed)
+          : await getAllProperties();
+
+        if (seq === requestSeqRef.current) {
+          hasLoadedRef.current = true;
+          setPropertyList(rows);
+        }
+      } catch (error) {
+        if (seq === requestSeqRef.current) {
+          setErrorMessage(
+            error?.message || 'Unable to load properties from SQLite database.'
+          );
+        }
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [isControlled, controlledItems]
+  );
+
+  useEffect(() => {
+    loadProperties(searchQuery);
+  }, [searchQuery, loadProperties]);
+
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function') {
+      return undefined;
+    }
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadProperties(queryRef.current);
+    });
+    return unsubscribe;
+  }, [navigation, loadProperties]);
 
   const handleBack = () => {
     if (navigation && typeof navigation.goBack === 'function') {
@@ -53,6 +123,19 @@ export default function PropertySelectionScreen({
     }
   };
 
+  const displayedProperties = useMemo(() => {
+    if (!isControlled) return propertyList;
+    const q = String(searchQuery || '').trim().toLowerCase();
+    if (!q) return controlledItems;
+    return controlledItems.filter((item) =>
+      [item.name, item.city, item.address, item.propertyType]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [isControlled, controlledItems, propertyList, searchQuery]);
+
+  const hasSearch = Boolean(searchQuery.trim());
+
   return (
     <View style={styles.screen}>
       <Header
@@ -67,7 +150,27 @@ export default function PropertySelectionScreen({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadProperties(searchQuery, { isRefresh: true })}
+            colors={[COLORS.primaryNavy]}
+            tintColor={COLORS.primaryNavy}
+          />
+        }
       >
+        {errorMessage ? (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Ionicons
+              name="alert-circle-outline"
+              size={18}
+              color={COLORS.error}
+              style={styles.errorIcon}
+            />
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          </View>
+        ) : null}
+
         <SearchBar
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -77,16 +180,21 @@ export default function PropertySelectionScreen({
 
         <SectionHeader
           title="Available Properties"
-          subtitle={`${filteredProperties.length} available`}
+          subtitle={`${displayedProperties.length} ${
+            displayedProperties.length === 1 ? 'property' : 'properties'
+          }`}
         />
 
-        {filteredProperties.length > 0 ? (
-          filteredProperties.map((item, idx) => {
+        {loading ? (
+          <LoadingIndicator message="Loading saved properties..." />
+        ) : displayedProperties.length > 0 ? (
+          displayedProperties.map((item, idx) => {
             const isSelected =
               selectedPropertyId &&
               (item.id === selectedPropertyId || item.name === selectedPropertyId);
             const locationText =
               [item.address, item.city].filter(Boolean).join(', ') || 'No address';
+            const vacantCount = Number(item.vacantFlats ?? 0);
 
             return (
               <TouchableOpacity
@@ -117,10 +225,10 @@ export default function PropertySelectionScreen({
                   />
                 ) : (
                   <StatusBadge
-                    status={Number(item.vacantFlats) > 0 ? 'Vacant' : 'Active'}
+                    status={vacantCount > 0 ? 'Vacant' : 'Inactive'}
                     label={
                       item.totalFlats !== undefined
-                        ? `${item.totalFlats} Flats`
+                        ? `${vacantCount} Vacant • ${item.totalFlats} Total`
                         : 'Select'
                     }
                     size="sm"
@@ -129,21 +237,21 @@ export default function PropertySelectionScreen({
               </TouchableOpacity>
             );
           })
-        ) : propertyList.length === 0 ? (
-          <EmptyState
-            iconName="business-outline"
-            title="No properties available"
-            description="No properties are available yet. Add a property or connect SQLite storage in Modules 10–12."
-            actionLabel="Add Property"
-            onActionPress={() => navigation?.navigate(STACK_ROUTES.ADD_PROPERTY)}
-          />
-        ) : (
+        ) : hasSearch ? (
           <EmptyState
             iconName="search"
             title="No matching properties"
-            description={`No properties matched "${searchQuery}".`}
+            description={`No properties matched "${searchQuery.trim()}".`}
             actionLabel="Clear Search"
             onActionPress={() => setSearchQuery('')}
+          />
+        ) : (
+          <EmptyState
+            iconName="business-outline"
+            title="No properties available"
+            description="No properties have been added yet. Create a property before assigning tenants."
+            actionLabel="Add Property"
+            onActionPress={() => navigation?.navigate(STACK_ROUTES.ADD_PROPERTY)}
           />
         )}
       </ScrollView>
@@ -161,6 +269,25 @@ const styles = StyleSheet.create({
   content: {
     ...COMPONENT_STYLES.screenContentContainer,
     paddingTop: SPACING.LG,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.errorSoft,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.MD,
+  },
+  errorIcon: {
+    marginRight: SPACING.SM,
+  },
+  errorText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '600',
+    flex: 1,
   },
   searchSpacing: {
     marginBottom: SPACING.LG,

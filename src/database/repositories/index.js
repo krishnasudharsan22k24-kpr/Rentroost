@@ -19,3 +19,28 @@ export {
   searchFlats,
   updateFlat,
 } from './flatRepository';
+export {
+  createTenant,
+  deactivateTenant,
+  deleteTenantSafely,
+  getAllTenants,
+  getTenantById,
+  getTenantRentalDetails,
+  getTenantStatistics,
+  mapTenantRow,
+  registerTenantWithAssignment,
+  searchTenants,
+  updateTenant,
+  updateTenantAndAssignment,
+} from './tenantRepository';
+export {
+  assignTenantToFlat,
+  endTenantAssignment,
+  getActiveAssignmentByFlat,
+  getActiveAssignmentByTenant,
+  getAssignmentById,
+  getPropertyTenantStatistics,
+  getTenantAssignmentHistory,
+  mapAssignmentRow,
+  updateTenantAssignment,
+} from './tenantAssignmentRepository';

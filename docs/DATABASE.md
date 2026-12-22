@@ -2,7 +2,7 @@
 
 - **Database Filename:** `rentroost.db`
 - **Engine & Driver:** SQLite via `expo-sqlite` (`~58.0.19`) in persistent device storage
-- **Current Schema Version:** `1` (`PRAGMA user_version = 1`)
+- **Current Schema Version:** `2` (`PRAGMA user_version = 2`)
 
 ---
 
@@ -12,11 +12,12 @@
 - `database.js` — Singleton database lifecycle (`initializeDatabase`, `getDatabase`, `closeDatabase`), `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, serialized transaction helper (`executeInTransaction`), and migration runner.
 - `databaseOperations.js` — Parameterized CRUD utilities (`insertRecord`, `getRecords`, `getRecordById`, `updateRecord`, `deleteRecord`, `executeQuery`, `queryFirst`, `runStatement`, `runTransaction`, `checkDatabaseConnection`, `generateId`).
 - `databaseHealth.js` — Non-destructive diagnostics (`runDatabaseHealthCheck`) checking connection, table existence, schema version, foreign key enforcement, and write/rollback behavior.
-- `index.js` — Barrel export for database modules.
+- `repositories/` — SQLite domain repositories (`propertyRepository.js`, `flatRepository.js`, `tenantRepository.js`, `tenantAssignmentRepository.js`).
+- `index.js` — Barrel export for database modules and repositories.
 
 ---
 
-## Database Tables (11 Tables)
+## Database Tables (12 Tables)
 
 1. **`properties`**
    - `id` (`TEXT PRIMARY KEY`), `property_name` (`NOT NULL`), `property_type`, `address` (`NOT NULL`), `city`, `state`, `pincode`, `number_of_floors` (`>= 0`), `total_flats` (`>= 0`), `description`, `created_at`, `updated_at`
@@ -43,12 +44,18 @@
     - `id` (`TEXT PRIMARY KEY`), `setting_key` (`UNIQUE NOT NULL`), `setting_value`, `updated_at`
 11. **`landlord_profile`**
     - `id` (`TEXT PRIMARY KEY`), `full_name`, `phone`, `email`, `address`, `business_name`, `created_at`, `updated_at`
+12. **`tenant_assignments`** (added in migration version `2`)
+    - `id` (`TEXT PRIMARY KEY`), `tenant_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id` (`NOT NULL`), `joining_date` (`NOT NULL`), `monthly_rent` (`NOT NULL`, `> 0`), `security_deposit` (`>= 0`), `status` (`'active' | 'completed' | 'inactive'`), `end_date` (`>= joining_date`), `created_at`, `updated_at`
+    - Partial unique indexes enforce at most one active tenant per flat and at most one active flat per tenant while preserving completed assignment history.
 
 ---
 
 ## Relationships & Foreign Key Rules
 
 - `flats.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `tenant_assignments.tenant_id` → `tenants(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `tenant_assignments.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `tenant_assignments.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `agreements.tenant_id` → `tenants(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `agreements.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `agreements.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
@@ -82,12 +89,12 @@
 
 Migrations are tracked using SQLite `PRAGMA user_version` in `src/database/schema.js`.
 
-To add a future table (for example, `deposit_refunds` in version `2`):
-1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `1` to `2`.
+To add a future table (for example, `deposit_refunds` in version `3`):
+1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `2` to `3`.
 2. Append a new entry to `MIGRATIONS`:
    ```js
    {
-     version: 2,
+     version: 3,
      name: 'add_deposit_refunds_table',
      statements: [
        `CREATE TABLE IF NOT EXISTS deposit_refunds (...);`,
@@ -101,4 +108,4 @@ To add a future table (for example, `deposit_refunds` in version `2`):
 
 ## Health Check Utility
 
-Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 11 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).
+Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 12 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).

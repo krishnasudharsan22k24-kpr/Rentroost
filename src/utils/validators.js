@@ -202,19 +202,22 @@ export function validateFlatForm(values = {}) {
 }
 
 /**
- * Validates Add/Edit Tenant form fields and returns { isValid, errors, normalizedMobile }.
+ * Validates personal fields for a tenant record and returns { isValid, errors, normalizedMobile }.
  */
-export function validateTenantForm(values = {}) {
+export function validateTenantPersonalFields(values = {}) {
   const errors = {};
 
   const fullName = String(values.fullName || '').trim();
-  const mobileNormalized = normalizeIndianMobile(values.mobile);
+  const rawMobile = values.mobile !== undefined ? values.mobile : values.phone;
+  const mobileNormalized = normalizeIndianMobile(rawMobile);
   const email = String(values.email || '').trim();
-  const emergencyContact = String(values.emergencyContact || '').trim();
-  const joiningDate = String(values.joiningDate || '').trim();
-  const monthlyRentRaw = String(values.monthlyRent ?? '').trim();
-  const securityDepositRaw = String(values.securityDeposit ?? '').trim();
-  const status = String(values.status || '').trim();
+  const emergencyContact = String(
+    values.emergencyContact !== undefined
+      ? values.emergencyContact
+      : values.emergency_contact || ''
+  ).trim();
+  const status = String(values.status || 'Active').trim();
+  const statusLower = status.toLowerCase();
 
   if (!fullName) {
     errors.fullName = 'Full name is required.';
@@ -222,7 +225,7 @@ export function validateTenantForm(values = {}) {
     errors.fullName = 'Full name must be at least 2 characters.';
   }
 
-  if (!String(values.mobile || '').trim()) {
+  if (!String(rawMobile || '').trim()) {
     errors.mobile = 'Mobile number is required.';
   } else if (!INDIAN_MOBILE_REGEX.test(mobileNormalized)) {
     errors.mobile = 'Enter a valid 10-digit Indian mobile number.';
@@ -244,31 +247,7 @@ export function validateTenantForm(values = {}) {
     }
   }
 
-  if (!values.propertyId && !values.propertyName) {
-    errors.property = 'Please select a rental property.';
-  }
-
-  if (!values.flatId && !values.flatNumber) {
-    errors.flat = 'Please select a flat unit.';
-  }
-
-  if (!joiningDate) {
-    errors.joiningDate = 'Joining date is required.';
-  } else if (!isValidISODate(joiningDate)) {
-    errors.joiningDate = 'Enter a valid date in YYYY-MM-DD format.';
-  }
-
-  const rent = Number(monthlyRentRaw);
-  if (!monthlyRentRaw || !Number.isFinite(rent) || rent <= 0) {
-    errors.monthlyRent = 'Enter a positive monthly rent in INR.';
-  }
-
-  const deposit = Number(securityDepositRaw);
-  if (!securityDepositRaw || !Number.isFinite(deposit) || deposit < 0) {
-    errors.securityDeposit = 'Enter a valid security deposit (₹0 or more).';
-  }
-
-  if (!TENANT_STATUSES.includes(status)) {
+  if (statusLower !== 'active' && statusLower !== 'inactive') {
     errors.status = 'Select Active or Inactive status.';
   }
 
@@ -276,6 +255,66 @@ export function validateTenantForm(values = {}) {
     isValid: Object.keys(errors).length === 0,
     errors,
     normalizedMobile: mobileNormalized,
+  };
+}
+
+/**
+ * Validates Add/Edit Tenant form fields and returns { isValid, errors, normalizedMobile }.
+ */
+export function validateTenantForm(values = {}, { requireAssignment = true } = {}) {
+  const personal = validateTenantPersonalFields(values);
+  const errors = { ...personal.errors };
+
+  const joiningDate = String(values.joiningDate || '').trim();
+  const monthlyRentRaw = String(values.monthlyRent ?? '').trim();
+  const securityDepositRaw = String(values.securityDeposit ?? '').trim();
+
+  if (requireAssignment) {
+    if (!values.propertyId && !values.propertyName) {
+      errors.property = 'Please select a rental property.';
+    }
+
+    if (!values.flatId && !values.flatNumber) {
+      errors.flat = 'Please select a flat unit.';
+    }
+
+    if (!joiningDate) {
+      errors.joiningDate = 'Joining date is required.';
+    } else if (!isValidISODate(joiningDate)) {
+      errors.joiningDate = 'Enter a valid date in YYYY-MM-DD format.';
+    }
+
+    const rent = Number(monthlyRentRaw);
+    if (!monthlyRentRaw || !Number.isFinite(rent) || rent <= 0) {
+      errors.monthlyRent = 'Enter a positive monthly rent in INR.';
+    }
+
+    const deposit = Number(securityDepositRaw);
+    if (!securityDepositRaw || !Number.isFinite(deposit) || deposit < 0) {
+      errors.securityDeposit = 'Enter a valid security deposit (₹0 or more).';
+    }
+  } else {
+    if (joiningDate && !isValidISODate(joiningDate)) {
+      errors.joiningDate = 'Enter a valid date in YYYY-MM-DD format.';
+    }
+    if (monthlyRentRaw) {
+      const rent = Number(monthlyRentRaw);
+      if (!Number.isFinite(rent) || rent <= 0) {
+        errors.monthlyRent = 'Enter a positive monthly rent in INR.';
+      }
+    }
+    if (securityDepositRaw) {
+      const deposit = Number(securityDepositRaw);
+      if (!Number.isFinite(deposit) || deposit < 0) {
+        errors.securityDeposit = 'Enter a valid security deposit (₹0 or more).';
+      }
+    }
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+    normalizedMobile: personal.normalizedMobile,
   };
 }
 
