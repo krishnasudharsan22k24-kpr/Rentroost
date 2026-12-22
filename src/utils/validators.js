@@ -1,5 +1,5 @@
 /**
- * Shared validation rules and domain constants for RentRoost Property, Flat, and Tenant forms.
+ * Shared validation rules and domain constants for RentRoost forms.
  */
 
 export const PROPERTY_TYPES = [
@@ -11,6 +11,45 @@ export const PROPERTY_TYPES = [
 ];
 
 export const TENANT_STATUSES = ['Active', 'Inactive'];
+
+export const PAYMENT_METHODS = ['Cash', 'UPI', 'Bank Transfer', 'Other'];
+
+export const PAYMENT_FILTERS = [
+  'All',
+  'Paid',
+  'Pending',
+  'Overdue',
+  'Partially Paid',
+];
+
+export const AGREEMENT_STATUSES = [
+  'Active',
+  'Expired',
+  'Expiring Soon',
+  'Terminated',
+];
+
+export const MAINTENANCE_CATEGORIES = [
+  'Plumbing',
+  'Electrical',
+  'Water Supply',
+  'Painting',
+  'Cleaning',
+  'Repairs',
+  'Other',
+];
+
+export const MAINTENANCE_STATUSES = ['Pending', 'In Progress', 'Completed'];
+
+export const EXPENSE_CATEGORIES = [
+  'Repairs',
+  'Maintenance',
+  'Electricity',
+  'Plumbing',
+  'Cleaning',
+  'Painting',
+  'Other',
+];
 
 const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
 const INDIAN_MOBILE_REGEX = /^[6-9][0-9]{9}$/;
@@ -231,6 +270,282 @@ export function validateTenantForm(values = {}) {
 
   if (!TENANT_STATUSES.includes(status)) {
     errors.status = 'Select Active or Inactive status.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+    normalizedMobile: mobileNormalized,
+  };
+}
+
+/**
+ * Validates Record Payment form fields.
+ */
+export function validatePaymentForm(values = {}) {
+  const errors = {};
+
+  if (!String(values.tenantName || '').trim()) {
+    errors.tenantName = 'Tenant name is required.';
+  }
+  if (!String(values.propertyName || '').trim()) {
+    errors.propertyName = 'Property name is required.';
+  }
+  if (!String(values.flatNumber || '').trim()) {
+    errors.flatNumber = 'Flat number is required.';
+  }
+  if (!String(values.billingMonth || '').trim()) {
+    errors.billingMonth = 'Billing month is required (e.g., Dec 2026).';
+  }
+
+  const amount = Number(String(values.amount ?? '').trim());
+  if (!String(values.amount ?? '').trim() || !Number.isFinite(amount) || amount <= 0) {
+    errors.amount = 'Enter a valid payment amount greater than ₹0.';
+  }
+
+  const paymentDate = String(values.paymentDate || '').trim();
+  if (!paymentDate) {
+    errors.paymentDate = 'Payment date is required.';
+  } else if (!isValidISODate(paymentDate)) {
+    errors.paymentDate = 'Enter a valid date in YYYY-MM-DD format.';
+  }
+
+  if (!PAYMENT_METHODS.includes(values.paymentMethod)) {
+    errors.paymentMethod = 'Select a valid payment method.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates Add Rental Agreement form fields.
+ */
+export function validateAgreementForm(values = {}) {
+  const errors = {};
+
+  if (!String(values.agreementNumber || '').trim()) {
+    errors.agreementNumber = 'Agreement number is required.';
+  }
+  if (!String(values.tenantName || '').trim()) {
+    errors.tenantName = 'Tenant name is required.';
+  }
+  if (!String(values.propertyName || '').trim()) {
+    errors.propertyName = 'Property name is required.';
+  }
+  if (!String(values.flatNumber || '').trim()) {
+    errors.flatNumber = 'Flat number is required.';
+  }
+
+  const startDate = String(values.startDate || '').trim();
+  const endDate = String(values.endDate || '').trim();
+  const renewalDate = String(values.renewalDate || '').trim();
+
+  if (!startDate) {
+    errors.startDate = 'Start date is required.';
+  } else if (!isValidISODate(startDate)) {
+    errors.startDate = 'Enter start date in YYYY-MM-DD format.';
+  }
+
+  if (!endDate) {
+    errors.endDate = 'End date is required.';
+  } else if (!isValidISODate(endDate)) {
+    errors.endDate = 'Enter end date in YYYY-MM-DD format.';
+  } else if (isValidISODate(startDate) && endDate <= startDate) {
+    errors.endDate = 'End date must be after start date.';
+  }
+
+  if (renewalDate && !isValidISODate(renewalDate)) {
+    errors.renewalDate = 'Enter renewal date in YYYY-MM-DD format.';
+  }
+
+  const rent = Number(String(values.monthlyRent ?? '').trim());
+  if (!String(values.monthlyRent ?? '').trim() || !Number.isFinite(rent) || rent <= 0) {
+    errors.monthlyRent = 'Enter a valid monthly rent greater than ₹0.';
+  }
+
+  const deposit = Number(String(values.securityDeposit ?? '').trim());
+  if (
+    !String(values.securityDeposit ?? '').trim() ||
+    !Number.isFinite(deposit) ||
+    deposit < 0
+  ) {
+    errors.securityDeposit = 'Enter a valid security deposit (₹0 or more).';
+  }
+
+  if (!AGREEMENT_STATUSES.includes(values.status)) {
+    errors.status = 'Select a valid agreement status.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates Security Deposit Refund form and enforces remaining balance cap.
+ */
+export function validateRefundDepositForm(values = {}) {
+  const errors = {};
+
+  if (!String(values.tenantName || '').trim()) {
+    errors.tenantName = 'Tenant name is required.';
+  }
+
+  const originalDeposit = Number(String(values.originalDeposit ?? '').trim());
+  if (
+    String(values.originalDeposit ?? '').trim() === '' ||
+    !Number.isFinite(originalDeposit) ||
+    originalDeposit < 0
+  ) {
+    errors.originalDeposit = 'Enter a valid original deposit amount (₹0 or more).';
+  }
+
+  const remainingSource =
+    values.remainingRefundable !== undefined && values.remainingRefundable !== ''
+      ? Number(values.remainingRefundable)
+      : originalDeposit;
+  const maxRefundable = Number.isFinite(remainingSource) ? Math.max(0, remainingSource) : 0;
+
+  const refundAmount = Number(String(values.refundAmount ?? '').trim());
+  if (
+    !String(values.refundAmount ?? '').trim() ||
+    !Number.isFinite(refundAmount) ||
+    refundAmount <= 0
+  ) {
+    errors.refundAmount = 'Enter a refund amount greater than ₹0.';
+  } else if (refundAmount > maxRefundable) {
+    errors.refundAmount = `Refund amount cannot exceed remaining refundable deposit (₹${maxRefundable}).`;
+  }
+
+  const refundDate = String(values.refundDate || '').trim();
+  if (!refundDate) {
+    errors.refundDate = 'Refund date is required.';
+  } else if (!isValidISODate(refundDate)) {
+    errors.refundDate = 'Enter refund date in YYYY-MM-DD format.';
+  }
+
+  if (!PAYMENT_METHODS.includes(values.refundMethod)) {
+    errors.refundMethod = 'Select a valid refund method.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates Add/Edit Maintenance Request form fields.
+ */
+export function validateMaintenanceForm(values = {}) {
+  const errors = {};
+
+  if (!String(values.title || '').trim()) {
+    errors.title = 'Request title is required.';
+  }
+  if (!String(values.propertyName || '').trim()) {
+    errors.propertyName = 'Property is required.';
+  }
+  if (!String(values.flatNumber || '').trim()) {
+    errors.flatNumber = 'Flat number is required.';
+  }
+  if (!MAINTENANCE_CATEGORIES.includes(values.category)) {
+    errors.category = 'Select a maintenance category.';
+  }
+  if (!String(values.description || '').trim()) {
+    errors.description = 'Description is required.';
+  }
+
+  const requestDate = String(values.requestDate || '').trim();
+  if (!requestDate) {
+    errors.requestDate = 'Request date is required.';
+  } else if (!isValidISODate(requestDate)) {
+    errors.requestDate = 'Enter request date in YYYY-MM-DD format.';
+  }
+
+  const costRaw = String(values.estimatedCost ?? '').trim();
+  if (costRaw !== '') {
+    const cost = Number(costRaw);
+    if (!Number.isFinite(cost) || cost < 0) {
+      errors.estimatedCost = 'Estimated cost must be ₹0 or greater.';
+    }
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates Add/Edit Expense form fields.
+ */
+export function validateExpenseForm(values = {}) {
+  const errors = {};
+
+  if (!String(values.title || '').trim()) {
+    errors.title = 'Expense title is required.';
+  }
+  if (!EXPENSE_CATEGORIES.includes(values.category)) {
+    errors.category = 'Select an expense category.';
+  }
+  if (!String(values.propertyName || '').trim()) {
+    errors.propertyName = 'Property is required.';
+  }
+
+  const expenseDate = String(values.expenseDate || '').trim();
+  if (!expenseDate) {
+    errors.expenseDate = 'Expense date is required.';
+  } else if (!isValidISODate(expenseDate)) {
+    errors.expenseDate = 'Enter expense date in YYYY-MM-DD format.';
+  }
+
+  const amount = Number(String(values.amount ?? '').trim());
+  if (!String(values.amount ?? '').trim() || !Number.isFinite(amount) || amount <= 0) {
+    errors.amount = 'Enter a valid expense amount greater than ₹0.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates Landlord Profile edit form fields.
+ */
+export function validateProfileForm(values = {}) {
+  const errors = {};
+
+  const fullName = String(values.fullName || '').trim();
+  const mobileNormalized = normalizeIndianMobile(values.mobile);
+  const email = String(values.email || '').trim();
+  const address = String(values.address || '').trim();
+
+  if (!fullName) {
+    errors.fullName = 'Landlord name is required.';
+  } else if (fullName.length < 2) {
+    errors.fullName = 'Name must be at least 2 characters.';
+  }
+
+  if (!String(values.mobile || '').trim()) {
+    errors.mobile = 'Mobile number is required.';
+  } else if (!INDIAN_MOBILE_REGEX.test(mobileNormalized)) {
+    errors.mobile = 'Enter a valid 10-digit Indian mobile number.';
+  }
+
+  if (email && !EMAIL_REGEX.test(email)) {
+    errors.email = 'Enter a valid email address.';
+  }
+
+  if (!address) {
+    errors.address = 'Address is required.';
+  } else if (address.length < 5) {
+    errors.address = 'Enter a complete address.';
   }
 
   return {

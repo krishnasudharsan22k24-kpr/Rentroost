@@ -1,19 +1,29 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import AddAgreementScreen from '../screens/AddAgreementScreen';
+import AddExpenseScreen from '../screens/AddExpenseScreen';
 import AddFlatScreen from '../screens/AddFlatScreen';
+import AddMaintenanceScreen from '../screens/AddMaintenanceScreen';
 import AddPropertyScreen from '../screens/AddPropertyScreen';
 import AddTenantScreen from '../screens/AddTenantScreen';
+import AgreementDetailsScreen from '../screens/AgreementDetailsScreen';
+import AgreementsScreen from '../screens/AgreementsScreen';
+import DepositsScreen from '../screens/DepositsScreen';
+import EditProfileScreen from '../screens/EditProfileScreen';
 import EditPropertyScreen from '../screens/EditPropertyScreen';
 import EditTenantScreen from '../screens/EditTenantScreen';
+import ExpenseDetailsScreen from '../screens/ExpenseDetailsScreen';
+import ExpensesScreen from '../screens/ExpensesScreen';
 import FlatManagementScreen from '../screens/FlatManagementScreen';
 import FlatSelectionScreen from '../screens/FlatSelectionScreen';
+import LandlordProfileScreen from '../screens/LandlordProfileScreen';
+import MaintenanceDetailsScreen from '../screens/MaintenanceDetailsScreen';
+import MaintenanceScreen from '../screens/MaintenanceScreen';
+import PaymentDetailsScreen from '../screens/PaymentDetailsScreen';
 import PropertyDetailsScreen from '../screens/PropertyDetailsScreen';
 import PropertySelectionScreen from '../screens/PropertySelectionScreen';
-import {
-  AgreementsScreen,
-  MaintenanceScreen,
-  PaymentDetailsScreen,
-  SettingsScreen,
-} from '../screens/StackPlaceholderScreens';
+import RecordPaymentScreen from '../screens/RecordPaymentScreen';
+import RefundDepositScreen from '../screens/RefundDepositScreen';
+import SettingsScreen from '../screens/SettingsScreen';
 import TenantDetailsScreen from '../screens/TenantDetailsScreen';
 import { COLORS } from '../styles/theme';
 import MainTabNavigator from './MainTabNavigator';
@@ -60,13 +70,49 @@ export default function RootStackNavigator() {
         name={STACK_ROUTES.FLAT_SELECTION}
         component={FlatSelectionScreen}
       />
-      <Stack.Screen name={STACK_ROUTES.AGREEMENTS} component={AgreementsScreen} />
-      <Stack.Screen name={STACK_ROUTES.MAINTENANCE} component={MaintenanceScreen} />
-      <Stack.Screen name={STACK_ROUTES.SETTINGS} component={SettingsScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.RECORD_PAYMENT}
+        component={RecordPaymentScreen}
+      />
       <Stack.Screen
         name={STACK_ROUTES.PAYMENT_DETAILS}
         component={PaymentDetailsScreen}
       />
+      <Stack.Screen name={STACK_ROUTES.AGREEMENTS} component={AgreementsScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.ADD_AGREEMENT}
+        component={AddAgreementScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.AGREEMENT_DETAILS}
+        component={AgreementDetailsScreen}
+      />
+      <Stack.Screen name={STACK_ROUTES.DEPOSITS} component={DepositsScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.REFUND_DEPOSIT}
+        component={RefundDepositScreen}
+      />
+      <Stack.Screen name={STACK_ROUTES.MAINTENANCE} component={MaintenanceScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.ADD_MAINTENANCE}
+        component={AddMaintenanceScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.MAINTENANCE_DETAILS}
+        component={MaintenanceDetailsScreen}
+      />
+      <Stack.Screen name={STACK_ROUTES.EXPENSES} component={ExpensesScreen} />
+      <Stack.Screen name={STACK_ROUTES.ADD_EXPENSE} component={AddExpenseScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.EXPENSE_DETAILS}
+        component={ExpenseDetailsScreen}
+      />
+      <Stack.Screen name={STACK_ROUTES.SETTINGS} component={SettingsScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.LANDLORD_PROFILE}
+        component={LandlordProfileScreen}
+      />
+      <Stack.Screen name={STACK_ROUTES.EDIT_PROFILE} component={EditProfileScreen} />
     </Stack.Navigator>
   );
 }

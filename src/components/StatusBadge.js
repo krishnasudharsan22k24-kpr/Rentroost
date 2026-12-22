@@ -5,6 +5,8 @@ const STATUS_MAP = {
   paid: { label: 'Paid', variant: 'success' },
   pending: { label: 'Pending', variant: 'warning' },
   overdue: { label: 'Overdue', variant: 'error' },
+  'partially paid': { label: 'Partially Paid', variant: 'warning' },
+  partially_paid: { label: 'Partially Paid', variant: 'warning' },
   occupied: { label: 'Occupied', variant: 'emerald' },
   vacant: { label: 'Vacant', variant: 'warning' },
   completed: { label: 'Completed', variant: 'success' },
@@ -12,10 +14,14 @@ const STATUS_MAP = {
   in_progress: { label: 'In Progress', variant: 'primary' },
   active: { label: 'Active', variant: 'emerald' },
   inactive: { label: 'Inactive', variant: 'neutral' },
+  expired: { label: 'Expired', variant: 'error' },
+  'expiring soon': { label: 'Expiring Soon', variant: 'warning' },
+  expiring_soon: { label: 'Expiring Soon', variant: 'warning' },
+  terminated: { label: 'Terminated', variant: 'neutral' },
 };
 
 /**
- * Semantic status pill supporting payment, occupancy, maintenance, and lease states.
+ * Semantic status pill supporting payment, occupancy, agreement, and maintenance states.
  */
 export default function StatusBadge({
   status = 'Active',
