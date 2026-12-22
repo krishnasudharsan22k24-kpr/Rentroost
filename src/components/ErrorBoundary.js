@@ -1,6 +1,11 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { colors, radii, spacing, typography } from '../theme/theme';
+import {
+  COLORS,
+  COMPONENT_STYLES,
+  SPACING,
+  TYPOGRAPHY,
+} from '../styles/theme';
 
 /**
  * Catches unexpected JavaScript render errors and offers a clean recovery action.
@@ -54,47 +59,37 @@ export default class ErrorBoundary extends React.Component {
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
-    backgroundColor: colors.background,
+    ...COMPONENT_STYLES.screenContainer,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: spacing.xl,
+    padding: SPACING.XXL,
   },
   card: {
+    ...COMPONENT_STYLES.whiteCard,
     width: '100%',
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.xl,
+    padding: SPACING.XXL,
     alignItems: 'center',
   },
   eyebrow: {
-    ...typography.label,
-    color: colors.statusError,
-    marginBottom: spacing.xs,
+    ...TYPOGRAPHY.label,
+    color: COLORS.error,
+    marginBottom: SPACING.XS,
   },
   title: {
-    ...typography.title,
-    color: colors.textPrimary,
-    marginBottom: spacing.sm,
+    ...TYPOGRAPHY.sectionHeading,
+    color: COLORS.primaryText,
+    marginBottom: SPACING.SM,
     textAlign: 'center',
   },
   message: {
-    ...typography.body,
-    color: colors.textSecondary,
+    ...TYPOGRAPHY.bodySecondary,
     textAlign: 'center',
-    marginBottom: spacing.lg,
+    marginBottom: SPACING.LG,
   },
   retryButton: {
-    backgroundColor: colors.primary,
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
-    borderRadius: radii.md,
+    ...COMPONENT_STYLES.primaryButton,
   },
   retryText: {
-    color: colors.textOnPrimary,
-    fontWeight: '700',
-    fontSize: 14,
+    ...COMPONENT_STYLES.primaryButtonText,
   },
 });

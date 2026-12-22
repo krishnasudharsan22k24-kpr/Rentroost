@@ -1,5 +1,13 @@
 import { StyleSheet, Text, View } from 'react-native';
-import { colors, radii, spacing, typography } from '../theme/theme';
+import {
+  COLORS,
+  COMPONENT_STYLES,
+  SPACING,
+  TYPOGRAPHY,
+  getStatusBadgeTokens,
+} from '../styles/theme';
+
+const badgeTokens = getStatusBadgeTokens('primary');
 
 /**
  * Reusable surface card for structured overview items and notices.
@@ -22,33 +30,22 @@ export default function InfoCard({ badge, title, description }) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    marginBottom: spacing.md,
+    ...COMPONENT_STYLES.whiteCard,
+    marginBottom: SPACING.MD,
   },
   badgeContainer: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-    marginBottom: spacing.sm,
+    ...badgeTokens.container,
+    marginBottom: SPACING.SM,
   },
   badgeText: {
-    ...typography.label,
-    color: colors.primary,
-    fontSize: 10,
+    ...badgeTokens.text,
   },
   title: {
-    ...typography.sectionTitle,
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
+    ...TYPOGRAPHY.cardTitle,
+    color: COLORS.primaryText,
+    marginBottom: SPACING.XS,
   },
   description: {
-    ...typography.body,
-    color: colors.textSecondary,
+    ...TYPOGRAPHY.bodySecondary,
   },
 });

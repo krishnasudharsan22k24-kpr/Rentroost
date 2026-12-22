@@ -4,7 +4,7 @@ import {
   APP_TAGLINE,
   CURRENCY,
 } from '../constants/appConfig';
-import { colors, radii, spacing, typography } from '../theme/theme';
+import { COLORS, RADIUS, SHADOWS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 /**
  * Reusable RentRoost brand mark, wordmark, and landlord edition badge.
@@ -33,24 +33,25 @@ export default function BrandBadge({ tagline = APP_TAGLINE }) {
 
 const styles = StyleSheet.create({
   wrapper: {
-    backgroundColor: colors.primary,
-    borderRadius: radii.xl,
-    padding: spacing.xl,
-    marginBottom: spacing.lg,
+    backgroundColor: COLORS.primaryNavy,
+    borderRadius: RADIUS.container,
+    padding: SPACING.XXL,
+    marginBottom: SPACING.LG,
+    ...SHADOWS.propertyCard,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: spacing.lg,
+    marginBottom: SPACING.LG,
   },
   logoMark: {
     width: 56,
     height: 56,
-    borderRadius: radii.md,
-    backgroundColor: colors.primaryMid,
+    borderRadius: RADIUS.card,
+    backgroundColor: COLORS.primaryNavyLight,
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -61,35 +62,35 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 6,
-    backgroundColor: colors.accent,
+    backgroundColor: COLORS.secondaryEmerald,
   },
   monogram: {
-    color: colors.textOnPrimary,
+    color: COLORS.white,
     fontSize: 22,
     fontWeight: '800',
     letterSpacing: 0.5,
     marginTop: 2,
   },
   editionPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    borderRadius: radii.pill,
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    paddingHorizontal: SPACING.MD,
+    paddingVertical: SPACING.XS + 2,
+    borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: 'rgba(16, 185, 129, 0.4)',
   },
   editionText: {
-    ...typography.label,
-    color: colors.accentSoft,
+    ...TYPOGRAPHY.label,
+    color: COLORS.secondaryEmeraldSoft,
     fontSize: 10,
   },
   brandTitle: {
-    ...typography.heroTitle,
-    color: colors.textOnPrimary,
-    marginBottom: spacing.xs,
+    ...TYPOGRAPHY.mainHeading,
+    color: COLORS.white,
+    marginBottom: SPACING.XS,
   },
   tagline: {
-    ...typography.body,
-    color: '#D1E7DD',
+    ...TYPOGRAPHY.body,
+    color: '#CBD5E1',
   },
 });
