@@ -1,23 +1,18 @@
-import { useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import ErrorBoundary from './components/ErrorBoundary';
-import ComponentShowcaseScreen from './screens/ComponentShowcaseScreen';
-import WelcomeScreen from './screens/WelcomeScreen';
+import AppNavigator from './navigation/AppNavigator';
 
 /**
- * Root application component hosting global wrappers and temporary showcase toggle.
+ * Root application component hosting global wrappers and the navigation container.
  */
 export default function App() {
-  const [activeScreen, setActiveScreen] = useState('welcome');
-
   return (
-    <ErrorBoundary>
-      <StatusBar style="dark" />
-      {activeScreen === 'showcase' ? (
-        <ComponentShowcaseScreen onBack={() => setActiveScreen('welcome')} />
-      ) : (
-        <WelcomeScreen onOpenShowcase={() => setActiveScreen('showcase')} />
-      )}
-    </ErrorBoundary>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <ErrorBoundary>
+        <StatusBar style="dark" />
+        <AppNavigator />
+      </ErrorBoundary>
+    </SafeAreaProvider>
   );
 }

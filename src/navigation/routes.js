@@ -1,0 +1,32 @@
+/**
+ * Centralized route names for RentRoost bottom tabs and root stack screens.
+ */
+
+export const TAB_ROUTES = {
+  HOME: 'Home',
+  PROPERTIES: 'Properties',
+  TENANTS: 'Tenants',
+  PAYMENTS: 'Payments',
+  REPORTS: 'Reports',
+};
+
+export const STACK_ROUTES = {
+  MAIN_TABS: 'MainTabs',
+  PROPERTY_DETAILS: 'PropertyDetails',
+  ADD_PROPERTY: 'AddProperty',
+  EDIT_PROPERTY: 'EditProperty',
+  TENANT_DETAILS: 'TenantDetails',
+  ADD_TENANT: 'AddTenant',
+  EDIT_TENANT: 'EditTenant',
+  AGREEMENTS: 'Agreements',
+  MAINTENANCE: 'Maintenance',
+  SETTINGS: 'Settings',
+  PAYMENT_DETAILS: 'PaymentDetails',
+};
+
+export const ROUTES = {
+  ...TAB_ROUTES,
+  ...STACK_ROUTES,
+};
+
+export default ROUTES;
