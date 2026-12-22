@@ -13,3 +13,5 @@ export { default as PropertyForm } from './PropertyForm';
 export { default as SearchBar } from './SearchBar';
 export { default as SectionHeader } from './SectionHeader';
 export { default as StatusBadge } from './StatusBadge';
+export { default as TenantCard } from './TenantCard';
+export { default as TenantForm } from './TenantForm';

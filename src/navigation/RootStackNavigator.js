@@ -1,18 +1,20 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AddFlatScreen from '../screens/AddFlatScreen';
 import AddPropertyScreen from '../screens/AddPropertyScreen';
+import AddTenantScreen from '../screens/AddTenantScreen';
 import EditPropertyScreen from '../screens/EditPropertyScreen';
+import EditTenantScreen from '../screens/EditTenantScreen';
 import FlatManagementScreen from '../screens/FlatManagementScreen';
+import FlatSelectionScreen from '../screens/FlatSelectionScreen';
 import PropertyDetailsScreen from '../screens/PropertyDetailsScreen';
+import PropertySelectionScreen from '../screens/PropertySelectionScreen';
 import {
-  AddTenantScreen,
   AgreementsScreen,
-  EditTenantScreen,
   MaintenanceScreen,
   PaymentDetailsScreen,
   SettingsScreen,
-  TenantDetailsScreen,
 } from '../screens/StackPlaceholderScreens';
+import TenantDetailsScreen from '../screens/TenantDetailsScreen';
 import { COLORS } from '../styles/theme';
 import MainTabNavigator from './MainTabNavigator';
 import { STACK_ROUTES } from './routes';
@@ -50,6 +52,14 @@ export default function RootStackNavigator() {
       />
       <Stack.Screen name={STACK_ROUTES.ADD_TENANT} component={AddTenantScreen} />
       <Stack.Screen name={STACK_ROUTES.EDIT_TENANT} component={EditTenantScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.PROPERTY_SELECTION}
+        component={PropertySelectionScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.FLAT_SELECTION}
+        component={FlatSelectionScreen}
+      />
       <Stack.Screen name={STACK_ROUTES.AGREEMENTS} component={AgreementsScreen} />
       <Stack.Screen name={STACK_ROUTES.MAINTENANCE} component={MaintenanceScreen} />
       <Stack.Screen name={STACK_ROUTES.SETTINGS} component={SettingsScreen} />
