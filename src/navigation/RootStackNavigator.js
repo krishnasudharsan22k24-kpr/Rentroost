@@ -22,8 +22,12 @@ import LandlordProfileScreen from '../screens/LandlordProfileScreen';
 import MaintenanceDetailsScreen from '../screens/MaintenanceDetailsScreen';
 import MaintenanceScreen from '../screens/MaintenanceScreen';
 import PaymentDetailsScreen from '../screens/PaymentDetailsScreen';
+import PaymentHistoryScreen from '../screens/PaymentHistoryScreen';
+import PaymentSuccessScreen from '../screens/PaymentSuccessScreen';
 import PropertyDetailsScreen from '../screens/PropertyDetailsScreen';
 import PropertySelectionScreen from '../screens/PropertySelectionScreen';
+import ReceiptDetailsScreen from '../screens/ReceiptDetailsScreen';
+import ReceiptHistoryScreen from '../screens/ReceiptHistoryScreen';
 import RecordPaymentScreen from '../screens/RecordPaymentScreen';
 import RefundDepositScreen from '../screens/RefundDepositScreen';
 import SettingsScreen from '../screens/SettingsScreen';
@@ -81,6 +85,22 @@ export default function RootStackNavigator() {
       <Stack.Screen
         name={STACK_ROUTES.PAYMENT_DETAILS}
         component={PaymentDetailsScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.PAYMENT_HISTORY}
+        component={PaymentHistoryScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.PAYMENT_SUCCESS}
+        component={PaymentSuccessScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.RECEIPT_HISTORY}
+        component={ReceiptHistoryScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.RECEIPT_DETAILS}
+        component={ReceiptDetailsScreen}
       />
       <Stack.Screen name={STACK_ROUTES.AGREEMENTS} component={AgreementsScreen} />
       <Stack.Screen

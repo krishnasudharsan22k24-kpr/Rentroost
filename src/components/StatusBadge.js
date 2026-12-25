@@ -4,7 +4,9 @@ import { RADIUS, SPACING, getStatusBadgeTokens } from '../styles/theme';
 const STATUS_MAP = {
   paid: { label: 'Paid', variant: 'success' },
   pending: { label: 'Pending', variant: 'warning' },
+  unpaid: { label: 'Unpaid', variant: 'warning' },
   overdue: { label: 'Overdue', variant: 'error' },
+  partial: { label: 'Partial', variant: 'warning' },
   'partially paid': { label: 'Partially Paid', variant: 'warning' },
   partially_paid: { label: 'Partially Paid', variant: 'warning' },
   occupied: { label: 'Occupied', variant: 'emerald' },

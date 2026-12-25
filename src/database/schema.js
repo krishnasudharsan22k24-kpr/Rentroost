@@ -4,7 +4,7 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 3;
+export const LATEST_SCHEMA_VERSION = 5;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
@@ -16,6 +16,7 @@ export const TABLE_NAMES = {
   DEPOSIT_TRANSACTIONS: 'deposit_transactions',
   PAYMENTS: 'payments',
   PAYMENT_TRANSACTIONS: 'payment_transactions',
+  RECEIPTS: 'receipts',
   MAINTENANCE: 'maintenance',
   EXPENSES: 'expenses',
   SETTINGS: 'settings',
@@ -290,6 +291,84 @@ export const MIGRATIONS = [
         ON deposit_transactions(transaction_type);`,
       `CREATE INDEX IF NOT EXISTS idx_deposit_transactions_date
         ON deposit_transactions(transaction_date);`,
+    ],
+  },
+  {
+    version: 4,
+    name: 'add_rent_tracking_columns_and_unique_tenant_month',
+    statements: [
+      `ALTER TABLE payments ADD COLUMN rent_month INTEGER CHECK(rent_month IS NULL OR (rent_month BETWEEN 1 AND 12));`,
+      `ALTER TABLE payments ADD COLUMN rent_year INTEGER CHECK(rent_year IS NULL OR (rent_year BETWEEN 1950 AND 2100));`,
+      `ALTER TABLE payments ADD COLUMN paid_amount REAL NOT NULL DEFAULT 0 CHECK(paid_amount >= 0);`,
+      `ALTER TABLE payment_transactions ADD COLUMN tenant_id TEXT REFERENCES tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE;`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_tenant_billing_month
+        ON payments(tenant_id, billing_month);`,
+      `CREATE INDEX IF NOT EXISTS idx_payments_due_date
+        ON payments(due_date);`,
+      `CREATE INDEX IF NOT EXISTS idx_payment_transactions_tenant_id
+        ON payment_transactions(tenant_id);`,
+      `UPDATE payments
+       SET rent_month = CAST(substr(billing_month, 6, 2) AS INTEGER),
+           rent_year = CAST(substr(billing_month, 1, 4) AS INTEGER)
+       WHERE rent_month IS NULL OR rent_year IS NULL;`,
+      `UPDATE payments
+       SET paid_amount = COALESCE(
+         (SELECT SUM(pt.amount) FROM payment_transactions pt WHERE pt.payment_id = payments.id),
+         0
+       );`,
+      `UPDATE payment_transactions
+       SET tenant_id = (SELECT p.tenant_id FROM payments p WHERE p.id = payment_transactions.payment_id)
+       WHERE tenant_id IS NULL;`,
+    ],
+  },
+  {
+    version: 5,
+    name: 'add_receipts_table',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS receipts (
+        id TEXT PRIMARY KEY NOT NULL,
+        receipt_number TEXT UNIQUE NOT NULL CHECK(length(trim(receipt_number)) > 0),
+        payment_transaction_id TEXT UNIQUE NOT NULL,
+        tenant_id TEXT NOT NULL,
+        rent_record_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        flat_id TEXT NOT NULL,
+        billing_month TEXT NOT NULL,
+        monthly_rent REAL NOT NULL CHECK(monthly_rent >= 0),
+        amount_received REAL NOT NULL CHECK(amount_received > 0),
+        total_paid_after_transaction REAL NOT NULL CHECK(total_paid_after_transaction >= 0),
+        outstanding_after_transaction REAL NOT NULL CHECK(outstanding_after_transaction >= 0),
+        payment_date TEXT NOT NULL,
+        payment_method TEXT NOT NULL,
+        transaction_reference TEXT,
+        landlord_name TEXT,
+        landlord_phone TEXT,
+        landlord_email TEXT,
+        property_address TEXT,
+        pdf_file_path TEXT,
+        generation_status TEXT NOT NULL DEFAULT 'pending' CHECK(lower(generation_status) IN ('pending', 'generated', 'failed')),
+        generation_error TEXT,
+        generated_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (payment_transaction_id) REFERENCES payment_transactions(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (rent_record_id) REFERENCES payments(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (flat_id) REFERENCES flats(id) ON DELETE RESTRICT ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_receipts_receipt_number
+        ON receipts(receipt_number);`,
+      `CREATE INDEX IF NOT EXISTS idx_receipts_payment_transaction_id
+        ON receipts(payment_transaction_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_receipts_tenant_id
+        ON receipts(tenant_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_receipts_rent_record_id
+        ON receipts(rent_record_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_receipts_billing_month
+        ON receipts(billing_month);`,
+      `CREATE INDEX IF NOT EXISTS idx_receipts_generation_status
+        ON receipts(generation_status);`,
     ],
   },
 ];

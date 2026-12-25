@@ -72,3 +72,35 @@ export {
   mapDepositTransactionRow,
   recordDepositRefund,
 } from './depositRepository';
+export {
+  computeRentStatus,
+  generateMonthlyRent,
+  getAvailableRentMonths,
+  getDefaultRentDueDay,
+  getOverdueRentRecords,
+  getRentDashboardSummary,
+  getRentRecordById,
+  getRentRecords,
+  getRentStatistics,
+  mapRentRecordRow,
+  resolveDueDateForMonth,
+  setDefaultRentDueDay,
+} from './rentRepository';
+export {
+  generateNextReceiptNumber,
+  getPaymentHistory,
+  getPaymentTransactionById,
+  mapPaymentTransactionRow,
+  recordRentPayment,
+} from './paymentRepository';
+export {
+  ensureReceiptForTransaction,
+  ensureReceiptPdf,
+  generateAndStoreReceiptPdf,
+  getAllReceipts,
+  getAvailableReceiptMonths,
+  getReceiptById,
+  getReceiptByTransactionId,
+  getReceiptsByRentRecordId,
+  mapReceiptRow,
+} from './receiptRepository';

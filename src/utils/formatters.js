@@ -94,6 +94,29 @@ export function formatMonthYear(dateInput = new Date()) {
 }
 
 /**
+ * Formats a YYYY-MM billing month key into a human label (e.g., "Dec 2026").
+ */
+export function formatBillingMonthLabel(billingMonth = '') {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(billingMonth || '').trim());
+  if (!match) {
+    return billingMonth || '—';
+  }
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  if (monthIdx < 0 || monthIdx > 11) {
+    return billingMonth;
+  }
+  return `${SHORT_MONTHS[monthIdx]} ${year}`;
+}
+
+/**
+ * Builds a YYYY-MM billing month string from numeric year & 1-indexed month.
+ */
+export function getBillingMonthKey(year, month) {
+  return `${Number(year)}-${String(Number(month)).padStart(2, '0')}`;
+}
+
+/**
  * Returns the last 6 calendar months ending with referenceDate, initialized with zero totals.
  */
 export function getLastSixMonths(referenceDate = new Date()) {

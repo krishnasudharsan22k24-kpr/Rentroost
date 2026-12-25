@@ -1,8 +1,8 @@
 # RentRoost SQLite Database Architecture
 
 - **Database Filename:** `rentroost.db`
-- **Engine & Driver:** SQLite via `expo-sqlite` (`~58.0.19`) in persistent device storage
-- **Current Schema Version:** `3` (`PRAGMA user_version = 3`)
+- **Engine & Driver:** SQLite via `expo-sqlite` (`~58.0.20`) in persistent device storage
+- **Current Schema Version:** `5` (`PRAGMA user_version = 5`)
 
 ---
 
@@ -12,12 +12,12 @@
 - `database.js` — Singleton database lifecycle (`initializeDatabase`, `getDatabase`, `closeDatabase`), `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, serialized transaction helper (`executeInTransaction`), and migration runner.
 - `databaseOperations.js` — Parameterized CRUD utilities (`insertRecord`, `getRecords`, `getRecordById`, `updateRecord`, `deleteRecord`, `executeQuery`, `queryFirst`, `runStatement`, `runTransaction`, `checkDatabaseConnection`, `generateId`).
 - `databaseHealth.js` — Non-destructive diagnostics (`runDatabaseHealthCheck`) checking connection, table existence, schema version, foreign key enforcement, and write/rollback behavior.
-- `repositories/` — SQLite domain repositories (`propertyRepository.js`, `flatRepository.js`, `tenantRepository.js`, `tenantAssignmentRepository.js`, `agreementRepository.js`, `depositRepository.js`).
+- `repositories/` — SQLite domain repositories (`propertyRepository.js`, `flatRepository.js`, `tenantRepository.js`, `tenantAssignmentRepository.js`, `agreementRepository.js`, `depositRepository.js`, `rentRepository.js`, `paymentRepository.js`, `receiptRepository.js`).
 - `index.js` — Barrel export for database modules and repositories.
 
 ---
 
-## Database Tables (13 Tables)
+## Database Tables (14 Tables)
 
 1. **`properties`**
    - `id` (`TEXT PRIMARY KEY`), `property_name` (`NOT NULL`), `property_type`, `address` (`NOT NULL`), `city`, `state`, `pincode`, `number_of_floors` (`>= 0`), `total_flats` (`>= 0`), `description`, `created_at`, `updated_at`
@@ -31,11 +31,11 @@
 5. **`deposits`**
    - `id` (`TEXT PRIMARY KEY`), `agreement_id` (`UNIQUE NOT NULL`), `original_amount` (`NOT NULL`, `>= 0`), `received_date`, `description`, `created_at`, `updated_at`
    - Refundable balance is derived from `original_amount` minus recorded refunds.
-6. **`payments`** (monthly rent obligations)
-   - `id` (`TEXT PRIMARY KEY`), `tenant_id` (`NOT NULL`), `agreement_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id` (`NOT NULL`), `billing_month` (`NOT NULL`, `YYYY-MM` format check), `rent_due` (`NOT NULL`, `>= 0`), `due_date` (`NOT NULL`), `status` (`'pending' | 'paid' | 'overdue' | 'partially paid' | 'partially_paid'`), `created_at`, `updated_at`
-   - Constraint: `UNIQUE(agreement_id, billing_month)`
-7. **`payment_transactions`** (supports multiple partial payments per obligation)
-   - `id` (`TEXT PRIMARY KEY`), `payment_id` (`NOT NULL`), `amount` (`NOT NULL`, `> 0`), `payment_date` (`NOT NULL`), `payment_method`, `transaction_reference`, `receipt_number` (`UNIQUE`), `description`, `created_at`
+6. **`payments`** (monthly rent obligations, extended in migration version `4`)
+   - `id` (`TEXT PRIMARY KEY`), `tenant_id` (`NOT NULL`), `agreement_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id` (`NOT NULL`), `billing_month` (`NOT NULL`, `YYYY-MM` format check), `rent_month` (`1..12`), `rent_year`, `rent_due` (`NOT NULL`, `>= 0`), `paid_amount` (`>= 0`), `due_date` (`NOT NULL`), `status` (`'pending' | 'paid' | 'overdue' | 'partially paid' | 'partially_paid'`), `created_at`, `updated_at`
+   - Constraints: `UNIQUE(agreement_id, billing_month)` and `UNIQUE(tenant_id, billing_month)`
+7. **`payment_transactions`** (supports multiple partial payments per obligation, extended in migration version `4`)
+   - `id` (`TEXT PRIMARY KEY`), `payment_id` (`NOT NULL`), `tenant_id` (`REFERENCES tenants(id)`), `amount` (`NOT NULL`, `> 0`), `payment_date` (`NOT NULL`), `payment_method`, `transaction_reference`, `receipt_number` (`UNIQUE`), `description`, `created_at`
 8. **`maintenance`**
    - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_id`, `tenant_id`, `title` (`NOT NULL`), `category`, `description`, `request_date`, `estimated_cost` (`>= 0`), `actual_cost` (`>= 0`), `assigned_person`, `status` (`'pending' | 'in progress' | 'completed'`), `created_at`, `updated_at`
 9. **`expenses`**
@@ -50,6 +50,8 @@
 13. **`deposit_transactions`** (added in migration version `3`)
     - `id` (`TEXT PRIMARY KEY`), `deposit_id` (`NOT NULL`), `transaction_type` (`'received' | 'refund'`), `amount` (`NOT NULL`, `> 0`), `transaction_date` (`NOT NULL`), `payment_method`, `reference`, `description`, `created_at`
     - Records original deposit receipts and partial/full refunds against `deposits(id)` completely separate from rental income (`payments` / `payment_transactions`).
+14. **`receipts`** (added in migration version `5`)
+    - `id` (`TEXT PRIMARY KEY`), `receipt_number` (`UNIQUE NOT NULL`), `payment_transaction_id` (`UNIQUE NOT NULL`), `tenant_id` (`NOT NULL`), `rent_record_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id` (`NOT NULL`), `billing_month` (`NOT NULL`), `monthly_rent` (`>= 0`), `amount_received` (`> 0`), `total_paid_after_transaction` (`>= 0`), `outstanding_after_transaction` (`>= 0`), `payment_date` (`NOT NULL`), `payment_method` (`NOT NULL`), `transaction_reference`, `landlord_name`, `landlord_phone`, `landlord_email`, `property_address`, `pdf_file_path`, `generation_status` (`'pending' | 'generated' | 'failed'`), `generation_error`, `generated_at`, `created_at`, `updated_at`
 
 ---
 
@@ -70,6 +72,12 @@
 - `payments.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `payments.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `payment_transactions.payment_id` → `payments(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `payment_transactions.tenant_id` → `tenants(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `receipts.payment_transaction_id` → `payment_transactions(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `receipts.tenant_id` → `tenants(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `receipts.rent_record_id` → `payments(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `receipts.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `receipts.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `maintenance.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `maintenance.flat_id` → `flats(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
 - `maintenance.tenant_id` → `tenants(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
@@ -94,12 +102,12 @@
 
 Migrations are tracked using SQLite `PRAGMA user_version` in `src/database/schema.js`.
 
-To add a future table (for example, `notifications_log` in version `4`):
-1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `3` to `4`.
+To add a future table (for example, `notifications_log` in version `6`):
+1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `5` to `6`.
 2. Append a new entry to `MIGRATIONS`:
    ```js
    {
-     version: 4,
+     version: 6,
      name: 'add_notifications_log_table',
      statements: [
        `CREATE TABLE IF NOT EXISTS notifications_log (...);`,
@@ -107,10 +115,10 @@ To add a future table (for example, `notifications_log` in version `4`):
      ],
    }
    ```
-3. Do not edit or drop existing Version 1-3 tables unless writing an explicit additive/alter migration step. Each migration runs inside a transaction and updates `PRAGMA user_version` only after all statements succeed.
+3. Do not edit or drop existing Version 1-5 tables unless writing an explicit additive/alter migration step. Each migration runs inside a transaction and updates `PRAGMA user_version` only after all statements succeed.
 
 ---
 
 ## Health Check Utility
 
-Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 13 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).
+Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 14 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).

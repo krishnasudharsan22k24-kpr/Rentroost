@@ -54,6 +54,9 @@ function buildFallbackDetails(tenantObj) {
     assignmentHistory: [],
     agreement: tenantObj.agreement || null,
     depositSummary: null,
+    rentRecords: [],
+    currentMonthRent: null,
+    rentSummary: null,
     paymentHistory: Array.isArray(tenantObj.paymentHistory)
       ? tenantObj.paymentHistory
       : [],
@@ -237,9 +240,24 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
     assignmentHistory = [],
     agreement,
     depositSummary = null,
+    currentMonthRent = null,
+    rentSummary = null,
     paymentHistory = [],
     depositAmount = 0,
   } = details;
+
+  const focusRent = rentSummary?.focusRent || currentMonthRent || null;
+  const displayedMonthlyRent =
+    focusRent?.expectedAmount ??
+    agreement?.monthlyRent ??
+    displayRental?.monthlyRent ??
+    0;
+  const displayedRentPaid =
+    rentSummary?.totalPaid ?? focusRent?.paidAmount ?? 0;
+  const displayedRentOutstanding =
+    rentSummary?.totalOutstanding ?? focusRent?.outstandingBalance ?? 0;
+  const displayedRentStatus = focusRent?.badgeStatus || focusRent?.status || (displayedMonthlyRent > 0 ? 'Unpaid' : 'Pending');
+  const displayedRentLabel = focusRent?.badgeLabel || (focusRent ? undefined : 'Not Generated');
 
   const depositOriginal = depositSummary?.originalDeposit ?? depositAmount;
   const depositRefunded = depositSummary?.refundedAmount ?? 0;
@@ -618,37 +636,114 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
           )}
         </View>
 
+        {/* CURRENT MONTH RENT & PAYMENT SUMMARY */}
+        <SectionHeader
+          title="Rent & Payment Summary"
+          actionLabel={focusRent?.outstandingBalance > 0 ? 'Record Payment' : 'Payments'}
+          onActionPress={() =>
+            focusRent?.outstandingBalance > 0
+              ? navigation?.navigate(STACK_ROUTES.RECORD_PAYMENT, {
+                  rentRecordId: focusRent.id,
+                  rentRecord: focusRent,
+                  tenantId: tenant.id,
+                })
+              : navigation?.navigate(STACK_ROUTES.MAIN_TABS, {
+                  screen: TAB_ROUTES.PAYMENTS,
+                })
+          }
+        />
+        <View style={styles.card}>
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>
+              Current Rent ({focusRent?.monthLabel || 'Monthly'})
+            </Text>
+            <Text style={styles.detailValue}>{formatINR(displayedMonthlyRent)}</Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Total Amount Paid</Text>
+            <Text style={[styles.detailValue, { color: COLORS.success }]}>
+              {formatINR(displayedRentPaid)}
+            </Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Outstanding Balance</Text>
+            <Text
+              style={[
+                styles.detailValue,
+                {
+                  color:
+                    displayedRentOutstanding > 0 ? COLORS.warning : COLORS.success,
+                },
+              ]}
+            >
+              {formatINR(displayedRentOutstanding)}
+            </Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Payment Status</Text>
+            <StatusBadge
+              status={displayedRentStatus}
+              label={displayedRentLabel}
+              size="sm"
+            />
+          </View>
+          {focusRent?.dueDate ? (
+            <>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Due Date</Text>
+                <Text style={styles.detailValue}>{formatShortDate(focusRent.dueDate)}</Text>
+              </View>
+            </>
+          ) : null}
+        </View>
+
         {/* PAYMENT HISTORY */}
         <SectionHeader
           title="Payment History"
-          actionLabel="View Payments"
+          actionLabel="Full History"
           onActionPress={() =>
-            navigation?.navigate(STACK_ROUTES.MAIN_TABS, {
-              screen: TAB_ROUTES.PAYMENTS,
+            navigation?.navigate(STACK_ROUTES.PAYMENT_HISTORY, {
+              tenantId: tenant.id,
+              tenantName: tenant.fullName,
             })
           }
         />
         {paymentHistory.length > 0 ? (
           <View style={styles.card}>
             {paymentHistory.map((item, idx) => (
-              <View
+              <TouchableOpacity
                 key={item.id || `pay-${idx}`}
                 style={[
                   styles.paymentRow,
                   idx < paymentHistory.length - 1 ? styles.historyRowBorder : null,
                 ]}
+                onPress={() =>
+                  item.rentRecordId || item.paymentId
+                    ? navigation?.navigate(STACK_ROUTES.PAYMENT_DETAILS, {
+                        transactionId: item.transactionId || item.id,
+                        rentRecordId: item.rentRecordId || item.paymentId,
+                      })
+                    : null
+                }
+                activeOpacity={0.8}
               >
-                <View>
+                <View style={styles.historyCopy}>
                   <Text style={styles.paymentMonth}>{item.monthLabel || 'Rent'}</Text>
                   <Text style={styles.paymentDate}>
                     {formatShortDate(item.paymentDate)}
+                    {item.paymentMethod ? ` • ${item.paymentMethod}` : ''}
+                    {item.receiptNumber ? ` • ${item.receiptNumber}` : ''}
                   </Text>
                 </View>
                 <View style={styles.paymentRight}>
                   <Text style={styles.amountValue}>{formatINR(item.amount)}</Text>
                   <StatusBadge status={item.status || 'Paid'} size="sm" />
                 </View>
-              </View>
+              </TouchableOpacity>
             ))}
           </View>
         ) : (

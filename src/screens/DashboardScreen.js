@@ -10,7 +10,11 @@ import {
   StatusBadge,
 } from '../components';
 import { APP_DISPLAY_NAME, CURRENCY } from '../constants/appConfig';
-import { getPropertyStatistics, getTenantStatistics } from '../database';
+import {
+  getPropertyStatistics,
+  getRentStatistics,
+  getTenantStatistics,
+} from '../database';
 import { STACK_ROUTES, TAB_ROUTES } from '../navigation/routes';
 import {
   COLORS,
@@ -45,6 +49,13 @@ export default function DashboardScreen({ navigation, dashboardData }) {
     vacantFlats: 0,
     activeTenants: 0,
     occupancyPercentage: 0,
+    expectedRent: 0,
+    collectedRent: 0,
+    pendingRent: 0,
+    overdueCount: 0,
+    upcomingPayments: [],
+    recentTransactions: [],
+    monthlyCollections: [],
   });
 
   const today = useMemo(() => new Date(), []);
@@ -54,9 +65,10 @@ export default function DashboardScreen({ navigation, dashboardData }) {
   const loadPortfolioSummary = useCallback(async () => {
     if (dashboardData) return;
     try {
-      const [propSummary, tenantSummary] = await Promise.all([
+      const [propSummary, tenantSummary, rentStats] = await Promise.all([
         getPropertyStatistics(),
         getTenantStatistics(),
+        getRentStatistics(),
       ]);
       setPortfolioSummary({
         totalProperties: propSummary.totalProperties,
@@ -65,6 +77,13 @@ export default function DashboardScreen({ navigation, dashboardData }) {
         vacantFlats: propSummary.vacantFlats,
         activeTenants: tenantSummary.activeTenants,
         occupancyPercentage: propSummary.occupancyPercentage,
+        expectedRent: rentStats.monthSummary?.expectedRent || 0,
+        collectedRent: rentStats.monthSummary?.collectedRent || 0,
+        pendingRent: rentStats.monthSummary?.outstandingRent || 0,
+        overdueCount: rentStats.monthSummary?.overdueCount || 0,
+        upcomingPayments: rentStats.upcomingPayments || [],
+        recentTransactions: rentStats.recentTransactions || [],
+        monthlyCollections: rentStats.monthlyCollections || [],
       });
     } catch {
       // Preserve zero-state summary gracefully if read fails
@@ -99,7 +118,16 @@ export default function DashboardScreen({ navigation, dashboardData }) {
         occupiedFlats: portfolioSummary.occupiedFlats,
         vacantFlats: portfolioSummary.vacantFlats,
         activeTenants: portfolioSummary.activeTenants,
+        expectedRent: portfolioSummary.expectedRent || 0,
+        collectedRent: portfolioSummary.collectedRent || 0,
+        pendingRent: portfolioSummary.pendingRent || 0,
       },
+      upcomingPayments: portfolioSummary.upcomingPayments || [],
+      recentTransactions: portfolioSummary.recentTransactions || [],
+      monthlyCollections:
+        portfolioSummary.monthlyCollections?.length > 0
+          ? portfolioSummary.monthlyCollections
+          : emptyBase.monthlyCollections,
     };
   }, [dashboardData, today, portfolioSummary]);
 
@@ -193,8 +221,11 @@ export default function DashboardScreen({ navigation, dashboardData }) {
               </TouchableOpacity>
             </View>
             <Text style={styles.noticeBody}>
-              No rent reminders scheduled yet. Configure reminder preferences in Settings
-              once properties and tenants are added.
+              {portfolioSummary.overdueCount > 0
+                ? `${portfolioSummary.overdueCount} overdue rent record(s) require follow-up (${formatINR(stats.pendingRent)} pending this month).`
+                : stats.pendingRent > 0
+                ? `${formatINR(stats.pendingRent)} pending collection for ${currentMonthLabel}.`
+                : 'No rent reminders scheduled yet. Configure reminder preferences in Settings once properties and tenants are added.'}
             </Text>
           </View>
         ) : null}
@@ -418,7 +449,7 @@ export default function DashboardScreen({ navigation, dashboardData }) {
               title="Record Payment"
               variant="outlined"
               leftIcon={<Ionicons name="wallet-outline" size={18} color={COLORS.primaryNavy} />}
-              onPress={() => goTo(TAB_ROUTES.PAYMENTS)}
+              onPress={() => goTo(STACK_ROUTES.RECORD_PAYMENT)}
               style={styles.quickActionButton}
               textStyle={styles.quickActionText}
             />
@@ -449,7 +480,11 @@ export default function DashboardScreen({ navigation, dashboardData }) {
                   styles.listRow,
                   idx < upcomingPayments.length - 1 ? styles.listRowBorder : null,
                 ]}
-                onPress={() => goTo(STACK_ROUTES.PAYMENT_DETAILS, { paymentId: item.id })}
+                onPress={() =>
+                  goTo(STACK_ROUTES.PAYMENT_DETAILS, {
+                    rentRecordId: item.rentRecordId || item.id,
+                  })
+                }
                 activeOpacity={0.75}
               >
                 <View style={styles.listPrimary}>
@@ -493,7 +528,12 @@ export default function DashboardScreen({ navigation, dashboardData }) {
                   styles.listRow,
                   idx < recentTransactions.length - 1 ? styles.listRowBorder : null,
                 ]}
-                onPress={() => goTo(STACK_ROUTES.PAYMENT_DETAILS, { paymentId: tx.id })}
+                onPress={() =>
+                  goTo(STACK_ROUTES.PAYMENT_DETAILS, {
+                    transactionId: tx.transactionId || tx.id,
+                    rentRecordId: tx.rentRecordId || tx.paymentId,
+                  })
+                }
                 activeOpacity={0.75}
               >
                 <View style={styles.listPrimary}>

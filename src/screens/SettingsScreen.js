@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -14,6 +14,7 @@ import {
   APP_VERSION,
   CURRENCY,
 } from '../constants/appConfig';
+import { getDefaultRentDueDay, setDefaultRentDueDay } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
@@ -28,6 +29,25 @@ export default function SettingsScreen({ navigation }) {
   const [rentRemindersEnabled, setRentRemindersEnabled] = useState(true);
   const [expiryAlertsEnabled, setExpiryAlertsEnabled] = useState(true);
   const [backupNotice, setBackupNotice] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    getDefaultRentDueDay()
+      .then((day) => {
+        if (!active) return;
+        const matched = DUE_DAY_OPTIONS.find((opt) => parseInt(opt, 10) === day);
+        if (matched) setDueDay(matched);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSelectDueDay = (opt) => {
+    setDueDay(opt);
+    setDefaultRentDueDay(opt).catch(() => {});
+  };
 
   const handleBack = () => {
     if (navigation && typeof navigation.goBack === 'function') {
@@ -95,7 +115,7 @@ export default function SettingsScreen({ navigation }) {
             label="Rent Due Date Preference (Monthly)"
             options={DUE_DAY_OPTIONS}
             selectedValue={dueDay}
-            onSelect={setDueDay}
+            onSelect={handleSelectDueDay}
             style={styles.dueDateRow}
           />
         </View>
@@ -146,6 +166,12 @@ export default function SettingsScreen({ navigation }) {
         <SectionHeader title="Rental Records & Ledgers" />
         <View style={styles.card}>
           {[
+            {
+              title: 'Rent Receipt Archive',
+              subtitle: 'Generated PDF rent receipts & sharing',
+              icon: 'document-attach-outline',
+              route: STACK_ROUTES.RECEIPT_HISTORY,
+            },
             {
               title: 'Rental Agreements',
               subtitle: 'Lease durations & PDF contracts',

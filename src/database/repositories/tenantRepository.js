@@ -20,6 +20,8 @@ import {
   updateTenantAssignment,
 } from './tenantAssignmentRepository';
 import { computeAgreementStatus } from './agreementRepository';
+import { getRentRecords } from './rentRepository';
+import { getPaymentHistory } from './paymentRepository';
 
 const TENANT_DIRECTORY_SELECT = `
   SELECT
@@ -579,47 +581,42 @@ export async function getTenantRentalDetails(tenantId) {
     return null;
   }
 
-  const [assignmentHistory, agreementRows, paymentRows, depositRows] = await Promise.all([
-    getTenantAssignmentHistory(validId),
-    executeQuery(
-      `SELECT a.*, p.property_name, f.flat_number
-       FROM ${TABLE_NAMES.AGREEMENTS} a
-       LEFT JOIN ${TABLE_NAMES.PROPERTIES} p ON p.id = a.property_id
-       LEFT JOIN ${TABLE_NAMES.FLATS} f ON f.id = a.flat_id
-       WHERE a.tenant_id = ?
-       ORDER BY date(a.start_date) DESC, datetime(a.created_at) DESC;`,
-      [validId]
-    ),
-    executeQuery(
-      `SELECT pay.*, pt.id AS tx_id, pt.amount AS paid_amount, pt.payment_date, pt.payment_method, pt.receipt_number
-       FROM ${TABLE_NAMES.PAYMENTS} pay
-       LEFT JOIN ${TABLE_NAMES.PAYMENT_TRANSACTIONS} pt ON pt.payment_id = pay.id
-       WHERE pay.tenant_id = ?
-       ORDER BY pay.billing_month DESC, datetime(pay.created_at) DESC;`,
-      [validId]
-    ),
-    executeQuery(
-      `SELECT
-         d.id AS deposit_id,
-         d.agreement_id,
-         d.original_amount,
-         d.received_date,
-         a.agreement_number,
-         COALESCE(
-           (
-             SELECT SUM(dt.amount)
-             FROM ${TABLE_NAMES.DEPOSIT_TRANSACTIONS} dt
-             WHERE dt.deposit_id = d.id AND dt.transaction_type = 'refund'
-           ),
-           0
-         ) AS total_refunded
-       FROM ${TABLE_NAMES.DEPOSITS} d
-       INNER JOIN ${TABLE_NAMES.AGREEMENTS} a ON a.id = d.agreement_id
-       WHERE a.tenant_id = ?
-       ORDER BY datetime(d.created_at) DESC;`,
-      [validId]
-    ),
-  ]);
+  const [assignmentHistory, agreementRows, rentRecords, paymentHistory, depositRows] =
+    await Promise.all([
+      getTenantAssignmentHistory(validId),
+      executeQuery(
+        `SELECT a.*, p.property_name, f.flat_number
+         FROM ${TABLE_NAMES.AGREEMENTS} a
+         LEFT JOIN ${TABLE_NAMES.PROPERTIES} p ON p.id = a.property_id
+         LEFT JOIN ${TABLE_NAMES.FLATS} f ON f.id = a.flat_id
+         WHERE a.tenant_id = ?
+         ORDER BY date(a.start_date) DESC, datetime(a.created_at) DESC;`,
+        [validId]
+      ),
+      getRentRecords({ tenantId: validId }),
+      getPaymentHistory({ tenantId: validId }),
+      executeQuery(
+        `SELECT
+           d.id AS deposit_id,
+           d.agreement_id,
+           d.original_amount,
+           d.received_date,
+           a.agreement_number,
+           COALESCE(
+             (
+               SELECT SUM(dt.amount)
+               FROM ${TABLE_NAMES.DEPOSIT_TRANSACTIONS} dt
+               WHERE dt.deposit_id = d.id AND dt.transaction_type = 'refund'
+             ),
+             0
+           ) AS total_refunded
+         FROM ${TABLE_NAMES.DEPOSITS} d
+         INNER JOIN ${TABLE_NAMES.AGREEMENTS} a ON a.id = d.agreement_id
+         WHERE a.tenant_id = ?
+         ORDER BY datetime(d.created_at) DESC;`,
+        [validId]
+      ),
+    ]);
 
   const activeAssignment =
     assignmentHistory.find((item) => item.rawStatus === 'active') || null;
@@ -682,16 +679,27 @@ export async function getTenantRentalDetails(tenantId) {
     };
   }
 
-  const paymentHistory = paymentRows.map((p) => ({
-    id: p.tx_id || p.id,
-    paymentId: p.id,
-    monthLabel: p.billing_month,
-    amount: Number(p.paid_amount ?? p.rent_due) || 0,
-    paymentDate: p.payment_date || p.due_date,
-    paymentMethod: p.payment_method || '',
-    receiptNumber: p.receipt_number || '',
-    status: p.status || 'Pending',
-  }));
+  const currentBillingMonth = new Date().toISOString().slice(0, 7);
+  const currentMonthRent =
+    rentRecords.find((r) => r.billingMonth === currentBillingMonth) || null;
+  const activeRentRecord =
+    currentMonthRent ||
+    rentRecords.find((r) => r.outstandingBalance > 0) ||
+    rentRecords[0] ||
+    null;
+
+  const totalRentExpected = rentRecords.reduce(
+    (sum, r) => sum + (Number(r.expectedAmount) || 0),
+    0
+  );
+  const totalRentPaid = rentRecords.reduce(
+    (sum, r) => sum + (Number(r.paidAmount) || 0),
+    0
+  );
+  const totalRentOutstanding = rentRecords.reduce(
+    (sum, r) => sum + (Number(r.outstandingBalance) || 0),
+    0
+  );
 
   return {
     tenant,
@@ -701,6 +709,18 @@ export async function getTenantRentalDetails(tenantId) {
     agreement: latestAgreement,
     agreements: mappedAgreements,
     depositSummary,
+    rentRecords,
+    currentMonthRent,
+    rentSummary: {
+      currentRent: currentMonthRent,
+      focusRent: activeRentRecord,
+      currentBillingMonth,
+      totalExpected: totalRentExpected,
+      totalPaid: totalRentPaid,
+      totalOutstanding: totalRentOutstanding,
+      hasOverdue: rentRecords.some((r) => r.isOverdue),
+      recordCount: rentRecords.length,
+    },
     paymentHistory,
     depositAmount:
       depositSummary?.remainingBalance ??

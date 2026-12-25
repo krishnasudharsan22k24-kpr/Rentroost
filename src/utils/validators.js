@@ -14,12 +14,14 @@ export const TENANT_STATUSES = ['Active', 'Inactive'];
 
 export const PAYMENT_METHODS = ['Cash', 'UPI', 'Bank Transfer', 'Other'];
 
+export const RENT_PAYMENT_METHODS = ['UPI', 'Cash', 'Bank Transfer'];
+
 export const PAYMENT_FILTERS = [
   'All',
   'Paid',
-  'Pending',
+  'Partial',
+  'Unpaid',
   'Overdue',
-  'Partially Paid',
 ];
 
 export const AGREEMENT_STATUSES = [
@@ -315,6 +317,57 @@ export function validateTenantForm(values = {}, { requireAssignment = true } = {
     isValid: Object.keys(errors).length === 0,
     errors,
     normalizedMobile: personal.normalizedMobile,
+  };
+}
+
+/**
+ * Validates whether a billing month follows YYYY-MM format with month 01-12.
+ */
+export function isValidBillingMonth(billingMonth = '') {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(billingMonth || '').trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  return year >= 1950 && year <= 2100 && month >= 1 && month <= 12;
+}
+
+/**
+ * Validates a Rent Payment submission against a monthly rent obligation and remaining balance.
+ */
+export function validateRentPaymentForm(values = {}, { maxOutstanding } = {}) {
+  const errors = {};
+
+  if (!String(values.rentRecordId || '').trim() && !String(values.tenantName || '').trim()) {
+    errors.rentRecordId = 'Please select a tenant rent record.';
+  }
+
+  const amountRaw = String(values.amount ?? '').trim();
+  const amount = Number(amountRaw);
+  if (!amountRaw || !Number.isFinite(amount) || amount <= 0) {
+    errors.amount = 'Enter a valid payment amount greater than ₹0.';
+  } else if (
+    typeof maxOutstanding === 'number' &&
+    Number.isFinite(maxOutstanding) &&
+    amount > maxOutstanding + 0.0001
+  ) {
+    errors.amount = `Payment cannot exceed the outstanding balance (₹${Math.round(maxOutstanding)}).`;
+  }
+
+  const paymentDate = String(values.paymentDate || '').trim();
+  if (!paymentDate) {
+    errors.paymentDate = 'Payment date is required.';
+  } else if (!isValidISODate(paymentDate)) {
+    errors.paymentDate = 'Enter payment date in YYYY-MM-DD format.';
+  }
+
+  const method = String(values.paymentMethod || '').trim();
+  if (!PAYMENT_METHODS.includes(method)) {
+    errors.paymentMethod = 'Select UPI, Cash, or Bank Transfer.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
   };
 }
 
