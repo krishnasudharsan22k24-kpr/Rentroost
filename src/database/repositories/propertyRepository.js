@@ -313,8 +313,10 @@ export async function deleteProperty(propertyId) {
         txn
       ),
       queryFirst(
-        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.EXPENSES} WHERE property_id = ?;`,
-        [id],
+        `SELECT
+           (SELECT COUNT(*) FROM ${TABLE_NAMES.EXPENSES} WHERE property_id = ?) +
+           (SELECT COUNT(*) FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} WHERE property_id = ?) AS count;`,
+        [id, id],
         txn
       ),
       queryFirst(

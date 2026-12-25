@@ -39,6 +39,8 @@ export const STACK_ROUTES = {
   MAINTENANCE: 'Maintenance',
   ADD_MAINTENANCE: 'AddMaintenance',
   MAINTENANCE_DETAILS: 'MaintenanceDetails',
+  MAINTENANCE_HISTORY: 'MaintenanceHistory',
+  SERVICE_PROVIDERS: 'ServiceProviders',
   EXPENSES: 'Expenses',
   ADD_EXPENSE: 'AddExpense',
   EXPENSE_DETAILS: 'ExpenseDetails',

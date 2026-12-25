@@ -22,6 +22,7 @@ import {
 import { computeAgreementStatus } from './agreementRepository';
 import { getRentRecords } from './rentRepository';
 import { getPaymentHistory } from './paymentRepository';
+import { getTenantMaintenanceSummary } from './maintenanceRepository';
 
 const TENANT_DIRECTORY_SELECT = `
   SELECT
@@ -581,8 +582,14 @@ export async function getTenantRentalDetails(tenantId) {
     return null;
   }
 
-  const [assignmentHistory, agreementRows, rentRecords, paymentHistory, depositRows] =
-    await Promise.all([
+  const [
+    assignmentHistory,
+    agreementRows,
+    rentRecords,
+    paymentHistory,
+    depositRows,
+    maintenanceSummary,
+  ] = await Promise.all([
       getTenantAssignmentHistory(validId),
       executeQuery(
         `SELECT a.*, p.property_name, f.flat_number
@@ -616,6 +623,7 @@ export async function getTenantRentalDetails(tenantId) {
          ORDER BY datetime(d.created_at) DESC;`,
         [validId]
       ),
+      getTenantMaintenanceSummary(validId),
     ]);
 
   const activeAssignment =
@@ -722,6 +730,7 @@ export async function getTenantRentalDetails(tenantId) {
       recordCount: rentRecords.length,
     },
     paymentHistory,
+    maintenanceSummary,
     depositAmount:
       depositSummary?.remainingBalance ??
       activeAssignment?.securityDeposit ??

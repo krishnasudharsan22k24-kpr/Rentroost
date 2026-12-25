@@ -20,6 +20,7 @@ import FlatManagementScreen from '../screens/FlatManagementScreen';
 import FlatSelectionScreen from '../screens/FlatSelectionScreen';
 import LandlordProfileScreen from '../screens/LandlordProfileScreen';
 import MaintenanceDetailsScreen from '../screens/MaintenanceDetailsScreen';
+import MaintenanceHistoryScreen from '../screens/MaintenanceHistoryScreen';
 import MaintenanceScreen from '../screens/MaintenanceScreen';
 import NotificationHistoryScreen from '../screens/NotificationHistoryScreen';
 import NotificationSettingsScreen from '../screens/NotificationSettingsScreen';
@@ -32,6 +33,7 @@ import ReceiptDetailsScreen from '../screens/ReceiptDetailsScreen';
 import ReceiptHistoryScreen from '../screens/ReceiptHistoryScreen';
 import RecordPaymentScreen from '../screens/RecordPaymentScreen';
 import RefundDepositScreen from '../screens/RefundDepositScreen';
+import ServiceProvidersScreen from '../screens/ServiceProvidersScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import TenantDetailsScreen from '../screens/TenantDetailsScreen';
 import { COLORS } from '../styles/theme';
@@ -134,6 +136,14 @@ export default function RootStackNavigator() {
       <Stack.Screen
         name={STACK_ROUTES.MAINTENANCE_DETAILS}
         component={MaintenanceDetailsScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.MAINTENANCE_HISTORY}
+        component={MaintenanceHistoryScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.SERVICE_PROVIDERS}
+        component={ServiceProvidersScreen}
       />
       <Stack.Screen name={STACK_ROUTES.EXPENSES} component={ExpensesScreen} />
       <Stack.Screen name={STACK_ROUTES.ADD_EXPENSE} component={AddExpenseScreen} />

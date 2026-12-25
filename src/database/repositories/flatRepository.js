@@ -477,23 +477,34 @@ export async function deleteFlat(flatId) {
       throw new Error('Flat record not found.');
     }
 
-    const [assignmentsRow, agreementsRow, paymentsRow] = await Promise.all([
-      queryFirst(
-        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} WHERE flat_id = ?;`,
-        [id],
-        txn
-      ),
-      queryFirst(
-        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.AGREEMENTS} WHERE flat_id = ?;`,
-        [id],
-        txn
-      ),
-      queryFirst(
-        `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.PAYMENTS} WHERE flat_id = ?;`,
-        [id],
-        txn
-      ),
-    ]);
+    const [assignmentsRow, agreementsRow, paymentsRow, maintenanceRow, expensesRow] =
+      await Promise.all([
+        queryFirst(
+          `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} WHERE flat_id = ?;`,
+          [id],
+          txn
+        ),
+        queryFirst(
+          `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.AGREEMENTS} WHERE flat_id = ?;`,
+          [id],
+          txn
+        ),
+        queryFirst(
+          `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.PAYMENTS} WHERE flat_id = ?;`,
+          [id],
+          txn
+        ),
+        queryFirst(
+          `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.MAINTENANCE} WHERE flat_id = ?;`,
+          [id],
+          txn
+        ),
+        queryFirst(
+          `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} WHERE flat_id = ?;`,
+          [id],
+          txn
+        ),
+      ]);
 
     const blockers = [];
     if (existing.rawStatus === 'occupied') {
@@ -503,11 +514,19 @@ export async function deleteFlat(flatId) {
     }
     const agreementCount = Number(agreementsRow?.count) || 0;
     const paymentCount = Number(paymentsRow?.count) || 0;
+    const maintenanceCount = Number(maintenanceRow?.count) || 0;
+    const expenseCount = Number(expensesRow?.count) || 0;
     if (agreementCount > 0) {
       blockers.push(`${agreementCount} rental agreement record(s)`);
     }
     if (paymentCount > 0) {
       blockers.push(`${paymentCount} historical rent payment record(s)`);
+    }
+    if (maintenanceCount > 0) {
+      blockers.push(`${maintenanceCount} maintenance request(s)`);
+    }
+    if (expenseCount > 0) {
+      blockers.push(`${expenseCount} maintenance expense record(s)`);
     }
 
     if (blockers.length > 0) {

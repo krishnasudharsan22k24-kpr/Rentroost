@@ -4,7 +4,7 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 6;
+export const LATEST_SCHEMA_VERSION = 7;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
@@ -20,6 +20,9 @@ export const TABLE_NAMES = {
   NOTIFICATION_SETTINGS: 'notification_settings',
   NOTIFICATION_HISTORY: 'notification_history',
   MAINTENANCE: 'maintenance',
+  SERVICE_PROVIDERS: 'service_providers',
+  MAINTENANCE_EXPENSES: 'maintenance_expenses',
+  MAINTENANCE_ATTACHMENTS: 'maintenance_attachments',
   EXPENSES: 'expenses',
   SETTINGS: 'settings',
   LANDLORD_PROFILE: 'landlord_profile',
@@ -423,6 +426,124 @@ export const MIGRATIONS = [
         ON notification_history(status);`,
       `CREATE INDEX IF NOT EXISTS idx_notification_history_read
         ON notification_history(read_status);`,
+    ],
+  },
+  {
+    version: 7,
+    name: 'add_maintenance_management_tables',
+    disableForeignKeys: true,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS service_providers (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+        phone TEXT NOT NULL CHECK(length(trim(phone)) > 0),
+        service_category TEXT NOT NULL,
+        assigned_date TEXT,
+        notes TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(lower(status) IN ('active', 'inactive')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS maintenance_v7 (
+        id TEXT PRIMARY KEY NOT NULL,
+        property_id TEXT NOT NULL,
+        flat_id TEXT,
+        tenant_id TEXT,
+        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+        category TEXT NOT NULL DEFAULT 'General Maintenance',
+        priority TEXT NOT NULL DEFAULT 'MEDIUM' CHECK(upper(priority) IN ('LOW', 'MEDIUM', 'HIGH', 'URGENT')),
+        description TEXT,
+        request_date TEXT NOT NULL,
+        expected_completion_date TEXT,
+        completion_date TEXT,
+        assigned_technician_id TEXT,
+        assigned_person TEXT,
+        estimated_cost REAL NOT NULL DEFAULT 0 CHECK(estimated_cost >= 0),
+        actual_cost REAL NOT NULL DEFAULT 0 CHECK(actual_cost >= 0),
+        completion_notes TEXT,
+        notes TEXT,
+        status TEXT NOT NULL DEFAULT 'PENDING' CHECK(upper(status) IN ('PENDING', 'IN_PROGRESS', 'IN PROGRESS', 'COMPLETED', 'CANCELLED')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (flat_id) REFERENCES flats(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (assigned_technician_id) REFERENCES service_providers(id) ON DELETE SET NULL ON UPDATE CASCADE
+      );`,
+      `INSERT INTO maintenance_v7 (
+        id, property_id, flat_id, tenant_id, title, category, priority,
+        description, request_date, estimated_cost, actual_cost, assigned_person,
+        status, created_at, updated_at
+      )
+      SELECT
+        id,
+        property_id,
+        flat_id,
+        tenant_id,
+        title,
+        COALESCE(NULLIF(trim(category), ''), 'General Maintenance'),
+        'MEDIUM',
+        description,
+        COALESCE(NULLIF(trim(request_date), ''), substr(created_at, 1, 10)),
+        COALESCE(estimated_cost, 0),
+        COALESCE(actual_cost, 0),
+        assigned_person,
+        CASE
+          WHEN lower(trim(COALESCE(status, 'pending'))) IN ('in progress', 'in_progress') THEN 'IN_PROGRESS'
+          WHEN lower(trim(COALESCE(status, 'pending'))) = 'completed' THEN 'COMPLETED'
+          WHEN lower(trim(COALESCE(status, 'pending'))) = 'cancelled' THEN 'CANCELLED'
+          ELSE 'PENDING'
+        END,
+        created_at,
+        updated_at
+      FROM maintenance;`,
+      `DROP TABLE maintenance;`,
+      `ALTER TABLE maintenance_v7 RENAME TO maintenance;`,
+      `CREATE TABLE IF NOT EXISTS maintenance_expenses (
+        id TEXT PRIMARY KEY NOT NULL,
+        maintenance_request_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        flat_id TEXT,
+        amount REAL NOT NULL CHECK(amount > 0),
+        estimated_cost REAL NOT NULL DEFAULT 0 CHECK(estimated_cost >= 0),
+        description TEXT NOT NULL CHECK(length(trim(description)) > 0),
+        payment_date TEXT NOT NULL,
+        payment_method TEXT NOT NULL CHECK(payment_method IN ('Cash', 'UPI', 'Bank Transfer', 'Other')),
+        vendor_name TEXT,
+        notes TEXT,
+        dedupe_key TEXT UNIQUE,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (maintenance_request_id) REFERENCES maintenance(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+        FOREIGN KEY (flat_id) REFERENCES flats(id) ON DELETE RESTRICT ON UPDATE CASCADE
+      );`,
+      `CREATE TABLE IF NOT EXISTS maintenance_attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        maintenance_request_id TEXT NOT NULL,
+        photo_type TEXT NOT NULL DEFAULT 'reference' CHECK(lower(photo_type) IN ('before', 'after', 'reference')),
+        file_uri TEXT NOT NULL CHECK(length(trim(file_uri)) > 0),
+        file_name TEXT,
+        mime_type TEXT,
+        file_size INTEGER DEFAULT 0 CHECK(file_size IS NULL OR file_size >= 0),
+        caption TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (maintenance_request_id) REFERENCES maintenance(id) ON DELETE CASCADE ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_maintenance_property_id ON maintenance(property_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_maintenance_flat_id ON maintenance(flat_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_maintenance_tenant_id ON maintenance(tenant_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_maintenance_status ON maintenance(status);`,
+      `CREATE INDEX IF NOT EXISTS idx_maintenance_priority ON maintenance(priority);`,
+      `CREATE INDEX IF NOT EXISTS idx_maintenance_request_date ON maintenance(request_date);`,
+      `CREATE INDEX IF NOT EXISTS idx_maintenance_technician_id ON maintenance(assigned_technician_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_service_providers_category ON service_providers(service_category);`,
+      `CREATE INDEX IF NOT EXISTS idx_service_providers_status ON service_providers(status);`,
+      `CREATE INDEX IF NOT EXISTS idx_maint_expenses_request_id ON maintenance_expenses(maintenance_request_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_maint_expenses_property_id ON maintenance_expenses(property_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_maint_expenses_flat_id ON maintenance_expenses(flat_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_maint_expenses_payment_date ON maintenance_expenses(payment_date);`,
+      `CREATE INDEX IF NOT EXISTS idx_maint_attachments_request_id ON maintenance_attachments(maintenance_request_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_maint_attachments_type ON maintenance_attachments(photo_type);`,
     ],
   },
 ];

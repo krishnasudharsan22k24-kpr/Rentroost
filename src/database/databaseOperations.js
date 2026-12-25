@@ -6,6 +6,8 @@ const TABLES_WITHOUT_CREATED_AT = new Set(['settings', 'notification_settings'])
 const TABLES_WITHOUT_UPDATED_AT = new Set([
   'payment_transactions',
   'deposit_transactions',
+  'maintenance_expenses',
+  'maintenance_attachments',
 ]);
 
 let idSequence = 0;

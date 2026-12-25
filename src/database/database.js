@@ -72,12 +72,21 @@ async function runPendingMigrations(db) {
   );
 
   for (const migration of pending) {
-    await executeInTransaction(db, async (txn) => {
-      for (const statement of migration.statements) {
-        await txn.execAsync(statement);
+    if (migration.disableForeignKeys) {
+      await db.execAsync('PRAGMA foreign_keys = OFF;');
+    }
+    try {
+      await executeInTransaction(db, async (txn) => {
+        for (const statement of migration.statements) {
+          await txn.execAsync(statement);
+        }
+        await txn.execAsync(`PRAGMA user_version = ${Number(migration.version)};`);
+      });
+    } finally {
+      if (migration.disableForeignKeys) {
+        await db.execAsync('PRAGMA foreign_keys = ON;');
       }
-      await txn.execAsync(`PRAGMA user_version = ${Number(migration.version)};`);
-    });
+    }
   }
 
   return getSchemaVersion(db);

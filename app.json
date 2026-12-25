@@ -41,6 +41,14 @@
           "color": "#142B4A",
           "defaultChannel": "rent_reminders"
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow RentRoost to access your photos to attach maintenance repair pictures.",
+          "cameraPermission": "Allow RentRoost to capture before and after maintenance repair photos.",
+          "microphonePermission": false
+        }
       ]
     ],
     "extra": {

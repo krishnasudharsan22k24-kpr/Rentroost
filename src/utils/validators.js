@@ -34,14 +34,72 @@ export const AGREEMENT_STATUSES = [
 export const MAINTENANCE_CATEGORIES = [
   'Plumbing',
   'Electrical',
-  'Water Supply',
   'Painting',
   'Cleaning',
-  'Repairs',
+  'Carpentry',
+  'Air Conditioning',
+  'Water Supply',
+  'Structural Repairs',
+  'Pest Control',
+  'Appliance Repair',
+  'General Maintenance',
   'Other',
 ];
 
-export const MAINTENANCE_STATUSES = ['Pending', 'In Progress', 'Completed'];
+export const MAINTENANCE_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
+
+export const MAINTENANCE_STATUSES = [
+  'PENDING',
+  'IN_PROGRESS',
+  'COMPLETED',
+  'CANCELLED',
+];
+
+export const MAINTENANCE_STATUS_FILTERS = [
+  'All',
+  'Pending',
+  'In Progress',
+  'Completed',
+  'Cancelled',
+];
+
+export const MAINTENANCE_PHOTO_TYPES = ['before', 'after', 'reference'];
+
+/**
+ * Normalizes maintenance workflow status into canonical uppercase token.
+ */
+export function normalizeMaintenanceStatus(value = 'PENDING') {
+  const upper = String(value || 'PENDING')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '_');
+  return MAINTENANCE_STATUSES.includes(upper) ? upper : 'PENDING';
+}
+
+/**
+ * Maps canonical maintenance status to clean UI label for badges and summaries.
+ */
+export function formatMaintenanceStatusLabel(value = 'PENDING') {
+  switch (normalizeMaintenanceStatus(value)) {
+    case 'IN_PROGRESS':
+      return 'In Progress';
+    case 'COMPLETED':
+      return 'Completed';
+    case 'CANCELLED':
+      return 'Cancelled';
+    case 'PENDING':
+    default:
+      return 'Pending';
+  }
+}
+
+/**
+ * Normalizes priority into LOW | MEDIUM | HIGH | URGENT.
+ */
+export function normalizeMaintenancePriority(value = 'MEDIUM') {
+  const upper = String(value || 'MEDIUM').trim().toUpperCase();
+  return MAINTENANCE_PRIORITIES.includes(upper) ? upper : 'MEDIUM';
+}
 
 export const EXPENSE_CATEGORIES = [
   'Repairs',
@@ -536,14 +594,29 @@ export function validateMaintenanceForm(values = {}) {
   if (!String(values.title || '').trim()) {
     errors.title = 'Request title is required.';
   }
-  if (!String(values.propertyName || '').trim()) {
+  const hasProperty =
+    Boolean(String(values.propertyId || '').trim()) ||
+    Boolean(String(values.propertyName || '').trim());
+  if (!hasProperty) {
+    errors.property = 'Property is required.';
     errors.propertyName = 'Property is required.';
   }
-  if (!String(values.flatNumber || '').trim()) {
+  const hasFlat =
+    Boolean(String(values.flatId || '').trim()) ||
+    Boolean(String(values.flatNumber || '').trim());
+  if (!hasFlat && !values.allowBuildingLevel) {
+    errors.flat = 'Flat number is required.';
     errors.flatNumber = 'Flat number is required.';
   }
   if (!MAINTENANCE_CATEGORIES.includes(values.category)) {
     errors.category = 'Select a maintenance category.';
+  }
+  if (
+    values.priority !== undefined &&
+    values.priority !== '' &&
+    !MAINTENANCE_PRIORITIES.includes(String(values.priority).trim().toUpperCase())
+  ) {
+    errors.priority = 'Select a valid priority (LOW, MEDIUM, HIGH, URGENT).';
   }
   if (!String(values.description || '').trim()) {
     errors.description = 'Description is required.';
@@ -556,12 +629,94 @@ export function validateMaintenanceForm(values = {}) {
     errors.requestDate = 'Enter request date in YYYY-MM-DD format.';
   }
 
+  const expectedCompletionDate = String(values.expectedCompletionDate || '').trim();
+  if (expectedCompletionDate) {
+    if (!isValidISODate(expectedCompletionDate)) {
+      errors.expectedCompletionDate =
+        'Enter expected completion date in YYYY-MM-DD format.';
+    } else if (isValidISODate(requestDate) && expectedCompletionDate < requestDate) {
+      errors.expectedCompletionDate =
+        'Expected completion date cannot be earlier than request date.';
+    }
+  }
+
   const costRaw = String(values.estimatedCost ?? '').trim();
   if (costRaw !== '') {
     const cost = Number(costRaw);
     if (!Number.isFinite(cost) || cost < 0) {
       errors.estimatedCost = 'Estimated cost must be ₹0 or greater.';
     }
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates Technician / Service Provider creation and editing forms.
+ */
+export function validateServiceProviderForm(values = {}) {
+  const errors = {};
+  const name = String(values.name || '').trim();
+  const normalizedPhone = normalizeIndianMobile(values.phone || '');
+  const phoneDigits = String(values.phone || '').replace(/[^\d]/g, '');
+
+  if (!name || name.length < 2) {
+    errors.name = 'Technician or provider name must be at least 2 characters.';
+  }
+  if (!String(values.phone || '').trim()) {
+    errors.phone = 'Phone number is required.';
+  } else if (
+    !INDIAN_MOBILE_REGEX.test(normalizedPhone) &&
+    (phoneDigits.length < 7 || phoneDigits.length > 15)
+  ) {
+    errors.phone = 'Enter a valid phone or 10-digit Indian mobile number.';
+  }
+  if (!MAINTENANCE_CATEGORIES.includes(values.serviceCategory)) {
+    errors.serviceCategory = 'Select a service category.';
+  }
+
+  const assignedDate = String(values.assignedDate || '').trim();
+  if (assignedDate && !isValidISODate(assignedDate)) {
+    errors.assignedDate = 'Enter assigned date in YYYY-MM-DD format.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+    normalizedPhone: INDIAN_MOBILE_REGEX.test(normalizedPhone)
+      ? normalizedPhone
+      : String(values.phone || '').trim(),
+  };
+}
+
+/**
+ * Validates an actual maintenance expense disbursement entry.
+ */
+export function validateMaintenanceExpenseForm(values = {}) {
+  const errors = {};
+
+  if (!String(values.description || '').trim()) {
+    errors.description = 'Expense description is required.';
+  }
+
+  const amountRaw = String(values.amount ?? '').trim();
+  const amount = Number(amountRaw);
+  if (!amountRaw || !Number.isFinite(amount) || amount <= 0) {
+    errors.amount = 'Enter a valid actual expense amount greater than ₹0.';
+  }
+
+  const paymentDate = String(values.paymentDate || '').trim();
+  if (!paymentDate) {
+    errors.paymentDate = 'Payment date is required.';
+  } else if (!isValidISODate(paymentDate)) {
+    errors.paymentDate = 'Enter payment date in YYYY-MM-DD format.';
+  }
+
+  if (!PAYMENT_METHODS.includes(values.paymentMethod)) {
+    errors.paymentMethod = 'Select a valid payment method (Cash, UPI, Bank Transfer, Other).';
   }
 
   return {

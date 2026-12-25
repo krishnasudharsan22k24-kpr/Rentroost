@@ -17,7 +17,12 @@ import {
   SectionHeader,
   StatusBadge,
 } from '../components';
-import { deleteProperty, getFlatStatistics, getPropertyById } from '../database';
+import {
+  deleteProperty,
+  getFlatStatistics,
+  getPropertyById,
+  getPropertyMaintenanceSummary,
+} from '../database';
 import { STACK_ROUTES, TAB_ROUTES } from '../navigation/routes';
 import {
   COLORS,
@@ -27,7 +32,7 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../styles/theme';
-import { formatINR } from '../utils/formatters';
+import { formatINR, formatShortDate } from '../utils/formatters';
 
 /**
  * SQLite-backed property overview screen displaying address, floors, flat counts,
@@ -39,6 +44,7 @@ export default function PropertyDetailsScreen({ navigation, route, property: pro
 
   const [property, setProperty] = useState(incomingProperty);
   const [flatStats, setFlatStats] = useState(null);
+  const [maintenanceSummary, setMaintenanceSummary] = useState(null);
   const [loading, setLoading] = useState(Boolean(propertyId));
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -68,14 +74,16 @@ export default function PropertyDetailsScreen({ navigation, route, property: pro
       setLoadError('');
 
       try {
-        const [savedProperty, stats] = await Promise.all([
+        const [savedProperty, stats, maintSummary] = await Promise.all([
           getPropertyById(propertyId),
           getFlatStatistics(propertyId),
+          getPropertyMaintenanceSummary(propertyId),
         ]);
 
         if (!savedProperty) {
           setProperty(null);
           setFlatStats(null);
+          setMaintenanceSummary(null);
           setLoadError('Property record was not found in SQLite storage.');
           return;
         }
@@ -83,6 +91,7 @@ export default function PropertyDetailsScreen({ navigation, route, property: pro
         hasLoadedRef.current = true;
         setProperty(savedProperty);
         setFlatStats(stats);
+        setMaintenanceSummary(maintSummary);
       } catch (error) {
         setLoadError(
           error?.message || 'Unable to load property details from database.'
@@ -370,6 +379,91 @@ export default function PropertyDetailsScreen({ navigation, route, property: pro
           ) : null}
         </View>
 
+        {/* Maintenance & Repair Expenses */}
+        <SectionHeader
+          title="Maintenance & Repairs"
+          subtitle={`${maintenanceSummary?.totalRequests || 0} logged`}
+          actionLabel="Full History"
+          onActionPress={() =>
+            navigation?.navigate(STACK_ROUTES.MAINTENANCE_HISTORY, {
+              propertyId: property.id,
+            })
+          }
+        />
+        <View style={styles.card}>
+          <View style={styles.statsRow}>
+            <View style={styles.statCell}>
+              <Text style={styles.statLabel}>Total</Text>
+              <Text style={styles.statValue}>
+                {maintenanceSummary?.totalRequests || 0}
+              </Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statCell}>
+              <Text style={styles.statLabel}>Pending</Text>
+              <Text style={[styles.statValue, styles.vacantValue]}>
+                {maintenanceSummary?.pendingCount || 0}
+              </Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statCell}>
+              <Text style={styles.statLabel}>Done</Text>
+              <Text style={[styles.statValue, styles.occupiedValue]}>
+                {maintenanceSummary?.completedCount || 0}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.maintExpenseRow}>
+            <Text style={styles.metaLabel}>Actual Maintenance Expenses</Text>
+            <Text style={styles.maintExpenseAmount}>
+              {formatINR(maintenanceSummary?.totalActualExpenses || 0)}
+            </Text>
+          </View>
+
+          {(maintenanceSummary?.requests || []).slice(0, 3).map((item) => (
+            <TouchableOpacity
+              key={item.id}
+              style={styles.maintItemRow}
+              onPress={() =>
+                navigation?.navigate(STACK_ROUTES.MAINTENANCE_DETAILS, {
+                  maintenanceId: item.id,
+                  maintenance: item,
+                })
+              }
+              activeOpacity={0.8}
+            >
+              <View style={styles.rentalTextWrap}>
+                <Text style={styles.maintItemTitle}>{item.title}</Text>
+                <Text style={styles.maintItemMeta}>
+                  {item.flatNumber ? `Flat ${item.flatNumber} • ` : ''}
+                  {item.category} • {formatShortDate(item.requestDate)}
+                </Text>
+              </View>
+              <StatusBadge
+                status={item.status || 'PENDING'}
+                label={item.statusLabel}
+                size="sm"
+              />
+            </TouchableOpacity>
+          ))}
+
+          <CustomButton
+            title="Log Maintenance Request"
+            variant="outlined"
+            size="sm"
+            leftIcon={
+              <Ionicons name="construct-outline" size={16} color={COLORS.primaryNavy} />
+            }
+            onPress={() =>
+              navigation?.navigate(STACK_ROUTES.ADD_MAINTENANCE, {
+                propertyId: property.id,
+              })
+            }
+            style={styles.maintBtnGap}
+          />
+        </View>
+
         {/* Property Actions */}
         <SectionHeader title="Property Actions" />
         <View style={styles.card}>
@@ -644,5 +738,37 @@ const styles = StyleSheet.create({
   },
   buttonGap: {
     marginBottom: SPACING.MD,
+  },
+  maintExpenseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.SM,
+  },
+  maintExpenseAmount: {
+    ...TYPOGRAPHY.financialCompact,
+    color: COLORS.error,
+  },
+  maintItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: 1,
+    borderTopColor: COLORS.divider,
+    paddingTop: SPACING.SM,
+    marginTop: SPACING.SM,
+    gap: SPACING.SM,
+  },
+  maintItemTitle: {
+    ...TYPOGRAPHY.cardTitle,
+    fontSize: 14,
+    color: COLORS.primaryNavy,
+  },
+  maintItemMeta: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+  },
+  maintBtnGap: {
+    marginTop: SPACING.MD,
   },
 });

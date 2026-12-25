@@ -22,6 +22,7 @@ import {
   deleteFlat,
   getFlatStatistics,
   getPropertyById,
+  getPropertyMaintenanceSummary,
   searchFlats,
 } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
@@ -48,6 +49,7 @@ export default function FlatManagementScreen({
     initialProperty || { id: propertyId, name: 'Selected Property', totalFlats: 0 }
   );
   const [flatsList, setFlatsList] = useState(isControlledFlats ? propFlats : []);
+  const [flatMaintMap, setFlatMaintMap] = useState({});
   const [flatStats, setFlatStats] = useState({
     totalFlats: isControlledFlats ? propFlats.length : 0,
     occupiedFlats: 0,
@@ -112,7 +114,7 @@ export default function FlatManagementScreen({
       setErrorMessage('');
 
       try {
-        const [propRow, matchedFlats, stats] = await Promise.all([
+        const [propRow, matchedFlats, stats, maintSummary] = await Promise.all([
           getPropertyById(propertyId),
           searchFlats({
             query: queryText,
@@ -120,6 +122,7 @@ export default function FlatManagementScreen({
             status: statusFilter,
           }),
           getFlatStatistics(propertyId),
+          getPropertyMaintenanceSummary(propertyId).catch(() => null),
         ]);
 
         if (seq !== requestSeqRef.current) return;
@@ -129,6 +132,7 @@ export default function FlatManagementScreen({
         }
         setFlatsList(matchedFlats);
         setFlatStats(stats);
+        setFlatMaintMap(maintSummary?.flatSummaryMap || {});
         hasLoadedRef.current = true;
       } catch (error) {
         if (seq === requestSeqRef.current) {
@@ -428,6 +432,29 @@ export default function FlatManagementScreen({
                   <Text style={styles.flatDescription} numberOfLines={2}>
                     {flat.description}
                   </Text>
+                ) : null}
+
+                {flat.id ? (
+                  <TouchableOpacity
+                    style={styles.flatMaintBar}
+                    onPress={() =>
+                      navigation?.navigate(STACK_ROUTES.MAINTENANCE_HISTORY, {
+                        propertyId,
+                        flatId: flat.id,
+                      })
+                    }
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Maintenance summary for Flat ${flat.flatNumber}`}
+                  >
+                    <Text style={styles.flatMaintText}>
+                      Maintenance:{' '}
+                      {(flatMaintMap[flat.id]?.totalRequests || 0) === 0
+                        ? '0 requests'
+                        : `${flatMaintMap[flat.id].totalRequests} req (${flatMaintMap[flat.id].pendingCount} open • ${flatMaintMap[flat.id].completedCount} done) • ${formatINR(flatMaintMap[flat.id].totalActualExpenses)}`}
+                    </Text>
+                    <Text style={styles.flatMaintLink}>History</Text>
+                  </TouchableOpacity>
                 ) : null}
 
                 {flat.id ? (
@@ -736,5 +763,30 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.errorSoft,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  flatMaintBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: RADIUS.small,
+    borderWidth: 1,
+    borderColor: COLORS.divider,
+    paddingHorizontal: SPACING.SM,
+    paddingVertical: SPACING.XS + 2,
+    marginTop: SPACING.SM,
+    gap: SPACING.SM,
+  },
+  flatMaintText: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.secondaryText,
+    flex: 1,
+  },
+  flatMaintLink: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.primaryNavy,
+    fontWeight: '700',
   },
 });

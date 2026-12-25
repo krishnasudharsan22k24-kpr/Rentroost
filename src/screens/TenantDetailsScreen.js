@@ -60,6 +60,13 @@ function buildFallbackDetails(tenantObj) {
     paymentHistory: Array.isArray(tenantObj.paymentHistory)
       ? tenantObj.paymentHistory
       : [],
+    maintenanceSummary: {
+      totalRequests: 0,
+      pendingCount: 0,
+      completedCount: 0,
+      totalActualExpenses: 0,
+      requests: [],
+    },
     depositAmount: Number(tenantObj.securityDeposit) || 0,
   };
 }
@@ -755,6 +762,77 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
           />
         )}
 
+        {/* MAINTENANCE & COMPLAINTS SUMMARY */}
+        <SectionHeader
+          title="Maintenance & Complaints"
+          subtitle={`${details.maintenanceSummary?.totalRequests || 0} requests`}
+          actionLabel="+ Request"
+          onActionPress={() =>
+            navigation?.navigate(STACK_ROUTES.ADD_MAINTENANCE, {
+              tenantId: tenant.id,
+              propertyId:
+                activeAssignment?.propertyId || latestAssignment?.propertyId || '',
+              flatId: activeAssignment?.flatId || latestAssignment?.flatId || '',
+            })
+          }
+        />
+        <View style={styles.card}>
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Pending / Open Complaints</Text>
+            <Text style={[styles.detailValue, { color: COLORS.warning }]}>
+              {details.maintenanceSummary?.pendingCount || 0}
+            </Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Completed Repairs</Text>
+            <Text style={[styles.detailValue, { color: COLORS.success }]}>
+              {details.maintenanceSummary?.completedCount || 0}
+            </Text>
+          </View>
+          {(details.maintenanceSummary?.requests || []).slice(0, 3).map((mItem) => (
+            <TouchableOpacity
+              key={mItem.id}
+              style={styles.maintHistoryRow}
+              onPress={() =>
+                navigation?.navigate(STACK_ROUTES.MAINTENANCE_DETAILS, {
+                  maintenanceId: mItem.id,
+                  maintenance: mItem,
+                })
+              }
+              activeOpacity={0.8}
+            >
+              <View style={styles.historyCopy}>
+                <Text style={styles.paymentMonth}>{mItem.title}</Text>
+                <Text style={styles.paymentDate}>
+                  {mItem.category} • {formatShortDate(mItem.requestDate)}
+                  {mItem.actualCost > 0
+                    ? ` • ${formatINR(mItem.actualCost)}`
+                    : ''}
+                </Text>
+              </View>
+              <StatusBadge
+                status={mItem.status || 'PENDING'}
+                label={mItem.statusLabel}
+                size="sm"
+              />
+            </TouchableOpacity>
+          ))}
+          {(details.maintenanceSummary?.requests || []).length > 3 ? (
+            <CustomButton
+              title="View Full Tenant Maintenance History"
+              variant="outlined"
+              size="sm"
+              onPress={() =>
+                navigation?.navigate(STACK_ROUTES.MAINTENANCE_HISTORY, {
+                  tenantId: tenant.id,
+                })
+              }
+              style={styles.maintAllBtn}
+            />
+          ) : null}
+        </View>
+
         {/* ACTIONS */}
         <SectionHeader title="Tenant Actions" />
         <View style={styles.card}>
@@ -1104,5 +1182,18 @@ const styles = StyleSheet.create({
   },
   deleteOutlineText: {
     color: COLORS.error,
+  },
+  maintHistoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: 1,
+    borderTopColor: COLORS.divider,
+    paddingTop: SPACING.SM,
+    marginTop: SPACING.SM,
+    gap: SPACING.SM,
+  },
+  maintAllBtn: {
+    marginTop: SPACING.MD,
   },
 });

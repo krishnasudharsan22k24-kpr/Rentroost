@@ -2,7 +2,7 @@
 
 - **Database Filename:** `rentroost.db`
 - **Engine & Driver:** SQLite via `expo-sqlite` (`~58.0.20`) in persistent device storage
-- **Current Schema Version:** `6` (`PRAGMA user_version = 6`)
+- **Current Schema Version:** `7` (`PRAGMA user_version = 7`)
 
 ---
 
@@ -12,12 +12,12 @@
 - `database.js` — Singleton database lifecycle (`initializeDatabase`, `getDatabase`, `closeDatabase`), `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, serialized transaction helper (`executeInTransaction`), and migration runner.
 - `databaseOperations.js` — Parameterized CRUD utilities (`insertRecord`, `getRecords`, `getRecordById`, `updateRecord`, `deleteRecord`, `executeQuery`, `queryFirst`, `runStatement`, `runTransaction`, `checkDatabaseConnection`, `generateId`).
 - `databaseHealth.js` — Non-destructive diagnostics (`runDatabaseHealthCheck`) checking connection, table existence, schema version, foreign key enforcement, and write/rollback behavior.
-- `repositories/` — SQLite domain repositories (`propertyRepository.js`, `flatRepository.js`, `tenantRepository.js`, `tenantAssignmentRepository.js`, `agreementRepository.js`, `depositRepository.js`, `rentRepository.js`, `paymentRepository.js`, `receiptRepository.js`, `notificationRepository.js`).
+- `repositories/` — SQLite domain repositories (`propertyRepository.js`, `flatRepository.js`, `tenantRepository.js`, `tenantAssignmentRepository.js`, `agreementRepository.js`, `depositRepository.js`, `rentRepository.js`, `paymentRepository.js`, `receiptRepository.js`, `notificationRepository.js`, `serviceProviderRepository.js`, `maintenanceRepository.js`, `financialReportRepository.js`).
 - `index.js` — Barrel export for database modules and repositories.
 
 ---
 
-## Database Tables (16 Tables)
+## Database Tables (19 Tables)
 
 1. **`properties`**
    - `id` (`TEXT PRIMARY KEY`), `property_name` (`NOT NULL`), `property_type`, `address` (`NOT NULL`), `city`, `state`, `pincode`, `number_of_floors` (`>= 0`), `total_flats` (`>= 0`), `description`, `created_at`, `updated_at`
@@ -36,8 +36,8 @@
    - Constraints: `UNIQUE(agreement_id, billing_month)` and `UNIQUE(tenant_id, billing_month)`
 7. **`payment_transactions`** (supports multiple partial payments per obligation, extended in migration version `4`)
    - `id` (`TEXT PRIMARY KEY`), `payment_id` (`NOT NULL`), `tenant_id` (`REFERENCES tenants(id)`), `amount` (`NOT NULL`, `> 0`), `payment_date` (`NOT NULL`), `payment_method`, `transaction_reference`, `receipt_number` (`UNIQUE`), `description`, `created_at`
-8. **`maintenance`**
-   - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_id`, `tenant_id`, `title` (`NOT NULL`), `category`, `description`, `request_date`, `estimated_cost` (`>= 0`), `actual_cost` (`>= 0`), `assigned_person`, `status` (`'pending' | 'in progress' | 'completed'`), `created_at`, `updated_at`
+8. **`maintenance`** (extended in migration version `7`)
+   - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_id`, `tenant_id`, `title` (`NOT NULL`), `category` (`NOT NULL`), `priority` (`'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'`), `description`, `request_date` (`NOT NULL`), `expected_completion_date`, `completion_date`, `assigned_technician_id`, `assigned_person`, `estimated_cost` (`>= 0`), `actual_cost` (`>= 0`), `completion_notes`, `notes`, `status` (`'PENDING' | 'IN_PROGRESS' | 'IN PROGRESS' | 'COMPLETED' | 'CANCELLED'`), `created_at`, `updated_at`
 9. **`expenses`**
    - `id` (`TEXT PRIMARY KEY`), `property_id`, `maintenance_id`, `title` (`NOT NULL`), `category`, `amount` (`NOT NULL`, `>= 0`), `expense_date` (`NOT NULL`), `description`, `attachment_uri`, `created_at`, `updated_at`
 10. **`settings`**
@@ -56,6 +56,12 @@
     - `id` (`TEXT PRIMARY KEY`), `notifications_enabled` (`0 | 1`), `upcoming_reminder_enabled` (`0 | 1`), `due_date_reminder_enabled` (`0 | 1`), `overdue_reminder_enabled` (`0 | 1`), `partial_payment_notification_enabled` (`0 | 1`), `reminder_days_before` (`1 | 3 | 5 | 7`), `overdue_frequency` (`'every_day' | 'every_3_days' | 'every_7_days' | 'disabled'`), `reminder_time` (`HH:MM`), `sound_enabled` (`0 | 1`), `updated_at`
 16. **`notification_history`** (added in migration version `6`)
     - `id` (`TEXT PRIMARY KEY`), `dedupe_key` (`UNIQUE`), `title` (`NOT NULL`), `message` (`NOT NULL`), `notification_type` (`'upcoming' | 'due_date' | 'overdue' | 'partial_payment'`), `tenant_id`, `rent_record_id`, `tenant_name`, `property_name`, `flat_number`, `scheduled_notification_id`, `scheduled_at`, `sent_at`, `status` (`'scheduled' | 'sent' | 'cancelled' | 'in_app_only'`), `read_status` (`0 | 1`), `created_at`, `updated_at`
+17. **`service_providers`** (added in migration version `7`)
+    - `id` (`TEXT PRIMARY KEY`), `name` (`NOT NULL`), `phone` (`NOT NULL`), `service_category` (`NOT NULL`), `assigned_date`, `notes`, `status` (`'active' | 'inactive'`), `created_at`, `updated_at`
+18. **`maintenance_expenses`** (added in migration version `7`)
+    - `id` (`TEXT PRIMARY KEY`), `maintenance_request_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id`, `amount` (`NOT NULL`, `> 0`), `estimated_cost` (`>= 0`), `description` (`NOT NULL`), `payment_date` (`NOT NULL`), `payment_method` (`'Cash' | 'UPI' | 'Bank Transfer' | 'Other'`), `vendor_name`, `notes`, `dedupe_key` (`UNIQUE`), `created_at`
+19. **`maintenance_attachments`** (added in migration version `7`)
+    - `id` (`TEXT PRIMARY KEY`), `maintenance_request_id` (`NOT NULL`), `photo_type` (`'before' | 'after' | 'reference'`), `file_uri` (`NOT NULL`), `file_name`, `mime_type`, `file_size`, `caption`, `created_at`
 
 ---
 
@@ -83,8 +89,13 @@
 - `receipts.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `receipts.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `maintenance.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
-- `maintenance.flat_id` → `flats(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
-- `maintenance.tenant_id` → `tenants(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
+- `maintenance.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `maintenance.tenant_id` → `tenants(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `maintenance.assigned_technician_id` → `service_providers(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
+- `maintenance_expenses.maintenance_request_id` → `maintenance(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `maintenance_expenses.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `maintenance_expenses.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `maintenance_attachments.maintenance_request_id` → `maintenance(id)` (`ON DELETE CASCADE`, `ON UPDATE CASCADE`)
 - `expenses.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `expenses.maintenance_id` → `maintenance(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
 - `notification_history.tenant_id` → `tenants(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
@@ -108,12 +119,12 @@
 
 Migrations are tracked using SQLite `PRAGMA user_version` in `src/database/schema.js`.
 
-To add a future table (for example, `audit_log` in version `7`):
-1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `6` to `7`.
+To add a future table (for example, `audit_log` in version `8`):
+1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `7` to `8`.
 2. Append a new entry to `MIGRATIONS`:
    ```js
    {
-     version: 7,
+     version: 8,
      name: 'add_audit_log_table',
      statements: [
        `CREATE TABLE IF NOT EXISTS audit_log (...);`,
@@ -121,10 +132,10 @@ To add a future table (for example, `audit_log` in version `7`):
      ],
    }
    ```
-3. Do not edit or drop existing Version 1-6 tables unless writing an explicit additive/alter migration step. Each migration runs inside a transaction and updates `PRAGMA user_version` only after all statements succeed.
+3. Do not edit or drop existing Version 1-7 tables unless writing an explicit additive/alter migration step. Each migration runs inside a transaction and updates `PRAGMA user_version` only after all statements succeed.
 
 ---
 
 ## Health Check Utility
 
-Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 16 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).
+Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 19 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).
