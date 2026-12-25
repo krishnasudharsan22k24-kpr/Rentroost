@@ -56,8 +56,9 @@ export async function executeInTransaction(db, task) {
 /**
  * Reads SQLite PRAGMA user_version safely.
  */
-export async function getSchemaVersion(db) {
-  const row = await db.getFirstAsync('PRAGMA user_version;');
+export async function getSchemaVersion(db = null) {
+  const targetDb = db || (await initializeDatabase());
+  const row = await targetDb.getFirstAsync('PRAGMA user_version;');
   return Number(row?.user_version ?? 0);
 }
 

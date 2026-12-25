@@ -49,6 +49,10 @@ export const STACK_ROUTES = {
   NOTIFICATION_HISTORY: 'NotificationHistory',
   LANDLORD_PROFILE: 'LandlordProfile',
   EDIT_PROFILE: 'EditProfile',
+  BUSINESS_INFO: 'BusinessInfo',
+  APPEARANCE_SETTINGS: 'AppearanceSettings',
+  BACKUP_RESTORE: 'BackupRestore',
+  ABOUT_RENTROOST: 'AboutRentRoost',
 };
 
 export const ROUTES = {

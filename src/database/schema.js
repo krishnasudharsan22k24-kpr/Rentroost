@@ -4,7 +4,7 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 7;
+export const LATEST_SCHEMA_VERSION = 8;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
@@ -544,6 +544,21 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS idx_maint_expenses_payment_date ON maintenance_expenses(payment_date);`,
       `CREATE INDEX IF NOT EXISTS idx_maint_attachments_request_id ON maintenance_attachments(maintenance_request_id);`,
       `CREATE INDEX IF NOT EXISTS idx_maint_attachments_type ON maintenance_attachments(photo_type);`,
+    ],
+  },
+  {
+    version: 8,
+    name: 'extend_landlord_profile_for_business_and_photos',
+    statements: [
+      `ALTER TABLE landlord_profile ADD COLUMN profile_photo_uri TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN city TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN state TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN pincode TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN business_address TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN business_phone TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN business_email TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN business_logo_uri TEXT;`,
+      `ALTER TABLE landlord_profile ADD COLUMN business_notes TEXT;`,
     ],
   },
 ];

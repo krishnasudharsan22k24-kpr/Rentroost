@@ -5,7 +5,8 @@ import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { CustomButton, ErrorBoundary, LoadingIndicator } from './components';
 import { APP_DISPLAY_NAME } from './constants/appConfig';
-import { initializeDatabase } from './database';
+import { ThemeProvider, useAppTheme } from './context/ThemeContext';
+import { getAppPreferences, initializeDatabase } from './database';
 import AppNavigator, { navigateFromNotification } from './navigation/AppNavigator';
 import {
   configureNotificationRuntime,
@@ -24,18 +25,21 @@ export default function App() {
   const [dbState, setDbState] = useState({
     status: 'initializing',
     errorMessage: '',
+    preferences: null,
   });
 
   const startDatabase = useCallback(async () => {
-    setDbState({ status: 'initializing', errorMessage: '' });
+    setDbState({ status: 'initializing', errorMessage: '', preferences: null });
     try {
       await initializeDatabase();
-      setDbState({ status: 'ready', errorMessage: '' });
+      const preferences = await getAppPreferences().catch(() => null);
+      setDbState({ status: 'ready', errorMessage: '', preferences });
     } catch (error) {
       setDbState({
         status: 'error',
         errorMessage:
           error?.message || 'Unable to initialize local RentRoost storage.',
+        preferences: null,
       });
     }
   }, []);
@@ -115,12 +119,13 @@ export default function App() {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ErrorBoundary>
-        <StatusBar style="dark" />
-
         {dbState.status === 'ready' ? (
-          <AppNavigator />
+          <ThemeProvider initialPreferences={dbState.preferences}>
+            <ThemedReadyShell />
+          </ThemeProvider>
         ) : dbState.status === 'error' ? (
           <View style={styles.centerScreen}>
+            <StatusBar style="dark" />
             <View style={styles.errorCard}>
               <Text style={styles.eyebrow}>{APP_DISPLAY_NAME.toUpperCase()}</Text>
               <Text style={styles.title}>Database Initialization Failed</Text>
@@ -135,6 +140,7 @@ export default function App() {
           </View>
         ) : (
           <View style={styles.centerScreen}>
+            <StatusBar style="dark" />
             <LoadingIndicator
               size="large"
               color={COLORS.primaryNavy}
@@ -144,6 +150,16 @@ export default function App() {
         )}
       </ErrorBoundary>
     </SafeAreaProvider>
+  );
+}
+
+function ThemedReadyShell() {
+  const { colors } = useAppTheme();
+  return (
+    <>
+      <StatusBar style={colors.statusBarStyle} />
+      <AppNavigator />
+    </>
   );
 }
 

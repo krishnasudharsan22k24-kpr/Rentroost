@@ -25,28 +25,57 @@ const WEEKDAYS = [
   'Saturday',
 ];
 
+const DISPLAY_CURRENCIES = {
+  INR: { code: 'INR', symbol: '₹', locale: 'en-IN' },
+  USD: { code: 'USD', symbol: '$', locale: 'en-US' },
+  EUR: { code: 'EUR', symbol: '€', locale: 'en-IE' },
+};
+
+let activePrefs = {
+  currencyCode: CURRENCY.code || 'INR',
+  dateFormat: 'DD MMM YYYY',
+};
+
 /**
- * Formats a numeric value using Indian numbering system and INR (₹) symbol.
+ * Updates active UI display formatting preferences without mutating stored DB values.
+ */
+export function setActiveFormattingPreferences({ currencyCode, dateFormat } = {}) {
+  if (currencyCode && DISPLAY_CURRENCIES[currencyCode]) {
+    activePrefs.currencyCode = currencyCode;
+  }
+  if (dateFormat) {
+    activePrefs.dateFormat = dateFormat;
+  }
+}
+
+export function getActiveFormattingPreferences() {
+  return { ...activePrefs };
+}
+
+/**
+ * Formats a numeric value using the active display currency symbol (INR ₹ default).
+ * Note: Changing display currency symbol never alters or converts stored numeric values.
  */
 export function formatINR(amount = 0) {
   const numeric = Number(amount);
   const safeAmount = Number.isFinite(numeric) ? Math.round(numeric) : 0;
   const isNegative = safeAmount < 0;
   const absValue = Math.abs(safeAmount);
+  const activeCurrency = DISPLAY_CURRENCIES[activePrefs.currencyCode] || CURRENCY;
 
   try {
-    const formatted = new Intl.NumberFormat(CURRENCY.locale, {
+    const formatted = new Intl.NumberFormat(activeCurrency.locale, {
       maximumFractionDigits: 0,
     }).format(absValue);
-    return `${isNegative ? '-' : ''}${CURRENCY.symbol}${formatted}`;
+    return `${isNegative ? '-' : ''}${activeCurrency.symbol}${formatted}`;
   } catch {
     const digits = String(absValue);
     if (digits.length <= 3) {
-      return `${isNegative ? '-' : ''}${CURRENCY.symbol}${digits}`;
+      return `${isNegative ? '-' : ''}${activeCurrency.symbol}${digits}`;
     }
     const lastThree = digits.slice(-3);
     const remaining = digits.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
-    return `${isNegative ? '-' : ''}${CURRENCY.symbol}${remaining},${lastThree}`;
+    return `${isNegative ? '-' : ''}${activeCurrency.symbol}${remaining},${lastThree}`;
   }
 }
 
@@ -68,18 +97,42 @@ export function formatFullDate(dateInput = new Date()) {
 /**
  * Formats a Date or ISO date string as a compact date (e.g., "05 Dec 2026").
  */
-export function formatShortDate(dateInput) {
+export function formatShortDate(dateInput, formatOverride = '') {
   if (!dateInput) {
     return '—';
   }
-  const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  let date;
+  if (dateInput instanceof Date) {
+    date = dateInput;
+  } else {
+    const raw = String(dateInput).trim();
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (isoMatch) {
+      date = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    } else {
+      date = new Date(raw);
+    }
+  }
   if (Number.isNaN(date.getTime())) {
     return String(dateInput);
   }
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = SHORT_MONTHS[date.getMonth()];
+  const dayNum = date.getDate();
+  const day = String(dayNum).padStart(2, '0');
+  const monthNum = String(date.getMonth() + 1).padStart(2, '0');
+  const monthShort = SHORT_MONTHS[date.getMonth()];
   const year = date.getFullYear();
-  return `${day} ${month} ${year}`;
+
+  const fmt = formatOverride || activePrefs.dateFormat;
+  if (fmt === 'DD/MM/YYYY') {
+    return `${day}/${monthNum}/${year}`;
+  }
+  if (fmt === 'MM/DD/YYYY') {
+    return `${monthNum}/${day}/${year}`;
+  }
+  if (fmt === 'YYYY-MM-DD') {
+    return `${year}-${monthNum}-${day}`;
+  }
+  return `${day} ${monthShort} ${year}`;
 }
 
 /**

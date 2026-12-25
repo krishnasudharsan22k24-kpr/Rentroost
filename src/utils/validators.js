@@ -766,9 +766,11 @@ export function validateProfileForm(values = {}) {
   const errors = {};
 
   const fullName = String(values.fullName || '').trim();
-  const mobileNormalized = normalizeIndianMobile(values.mobile);
+  const rawMobile = String(values.mobile ?? values.phone ?? '').trim();
+  const mobileNormalized = normalizeIndianMobile(rawMobile);
   const email = String(values.email || '').trim();
   const address = String(values.address || '').trim();
+  const pinCode = String(values.pinCode ?? values.pincode ?? '').trim();
 
   if (!fullName) {
     errors.fullName = 'Landlord name is required.';
@@ -776,7 +778,7 @@ export function validateProfileForm(values = {}) {
     errors.fullName = 'Name must be at least 2 characters.';
   }
 
-  if (!String(values.mobile || '').trim()) {
+  if (!rawMobile) {
     errors.mobile = 'Mobile number is required.';
   } else if (!INDIAN_MOBILE_REGEX.test(mobileNormalized)) {
     errors.mobile = 'Enter a valid 10-digit Indian mobile number.';
@@ -792,9 +794,44 @@ export function validateProfileForm(values = {}) {
     errors.address = 'Enter a complete address.';
   }
 
+  if (pinCode && !INDIAN_PIN_REGEX.test(pinCode)) {
+    errors.pinCode = 'Enter a valid 6-digit Indian PIN code.';
+  }
+
   return {
     isValid: Object.keys(errors).length === 0,
     errors,
     normalizedMobile: mobileNormalized,
+  };
+}
+
+/**
+ * Validates optional rental business profile fields (individual landlords may leave fields blank).
+ */
+export function validateBusinessForm(values = {}) {
+  const errors = {};
+  const businessPhoneRaw = String(values.businessPhone || '').trim();
+  const normalizedPhone = normalizeIndianMobile(businessPhoneRaw);
+  const businessEmail = String(values.businessEmail || '').trim();
+
+  if (businessPhoneRaw) {
+    const digits = businessPhoneRaw.replace(/[^\d]/g, '');
+    if (!INDIAN_MOBILE_REGEX.test(normalizedPhone) && (digits.length < 7 || digits.length > 15)) {
+      errors.businessPhone = 'Enter a valid phone or 10-digit Indian mobile number.';
+    }
+  }
+
+  if (businessEmail && !EMAIL_REGEX.test(businessEmail)) {
+    errors.businessEmail = 'Enter a valid business email address.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+    normalizedPhone: businessPhoneRaw
+      ? INDIAN_MOBILE_REGEX.test(normalizedPhone)
+        ? normalizedPhone
+        : businessPhoneRaw
+      : '',
   };
 }

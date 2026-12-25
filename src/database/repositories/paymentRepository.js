@@ -360,8 +360,8 @@ export async function recordRentPayment(input = {}) {
         transaction_reference: transactionReference || null,
         landlord_name:
           landlordRow?.full_name || landlordRow?.business_name || 'Property Owner',
-        landlord_phone: landlordRow?.phone || null,
-        landlord_email: landlordRow?.email || null,
+        landlord_phone: landlordRow?.business_phone || landlordRow?.phone || null,
+        landlord_email: landlordRow?.business_email || landlordRow?.email || null,
         property_address: addressParts.join(', ') || 'Property Address Not Set',
         pdf_file_path: null,
         generation_status: 'pending',

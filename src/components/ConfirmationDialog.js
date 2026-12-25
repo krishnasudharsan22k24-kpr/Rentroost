@@ -1,5 +1,6 @@
 import { Modal, StyleSheet, Text, TouchableWithoutFeedback, View } from 'react-native';
 import CustomButton from './CustomButton';
+import { useAppTheme } from '../context/ThemeContext';
 import { COLORS, RADIUS, SHADOWS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 /**
@@ -17,6 +18,7 @@ export default function ConfirmationDialog({
   loading = false,
   disabled = false,
 }) {
+  const { colors } = useAppTheme();
   const isBusyOrDisabled = loading || disabled;
 
   const handleRequestClose = () => {
@@ -37,13 +39,25 @@ export default function ConfirmationDialog({
         <View style={styles.backdrop}>
           <TouchableWithoutFeedback>
             <View
-              style={styles.dialog}
+              style={[
+                styles.dialog,
+                {
+                  backgroundColor: colors.cardBg,
+                  borderColor: colors.border,
+                },
+              ]}
               accessibilityViewIsModal
               accessibilityLabel={title}
             >
-              <Text style={styles.title}>{title}</Text>
+              <Text style={[styles.title, { color: colors.headingText }]}>
+                {title}
+              </Text>
               {description ? (
-                <Text style={styles.description}>{description}</Text>
+                <Text
+                  style={[styles.description, { color: colors.secondaryText }]}
+                >
+                  {description}
+                </Text>
               ) : null}
 
               <View style={styles.actionsRow}>

@@ -930,6 +930,7 @@ export async function getComprehensiveFinancialReportData(options = {}) {
     flatAnalytics,
     maintenanceExpenseRows,
     rentTransactions,
+    tenantDirectoryRows,
   ] = await Promise.all([
     queryFirst(
       `SELECT * FROM ${TABLE_NAMES.LANDLORD_PROFILE} ORDER BY datetime(updated_at) DESC LIMIT 1;`
@@ -1019,6 +1020,25 @@ export async function getComprehensiveFinancialReportData(options = {}) {
         ...(flatId ? [flatId] : []),
       ]
     ),
+    executeQuery(
+      `SELECT
+         t.id,
+         t.full_name,
+         t.phone,
+         t.email,
+         t.joining_date,
+         t.status,
+         ta.monthly_rent,
+         ta.security_deposit,
+         p.property_name,
+         f.flat_number
+       FROM ${TABLE_NAMES.TENANTS} t
+       LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
+         ON ta.tenant_id = t.id AND LOWER(COALESCE(ta.status, '')) = 'active'
+       LEFT JOIN ${TABLE_NAMES.PROPERTIES} p ON p.id = ta.property_id
+       LEFT JOIN ${TABLE_NAMES.FLATS} f ON f.id = ta.flat_id
+       ORDER BY LOWER(t.full_name) ASC;`
+    ),
   ]);
 
   const scopedPropertyAnalytics = propertyId
@@ -1031,13 +1051,26 @@ export async function getComprehensiveFinancialReportData(options = {}) {
       ? {
           fullName: landlordRow.full_name || landlordRow.business_name || 'RentRoost Landlord',
           businessName: landlordRow.business_name || '',
-          phone: landlordRow.phone || '',
-          email: landlordRow.email || '',
-          address: landlordRow.address || '',
+          businessAddress: landlordRow.business_address || '',
+          businessPhone: landlordRow.business_phone || '',
+          businessEmail: landlordRow.business_email || '',
+          businessLogoUri: landlordRow.business_logo_uri || '',
+          businessNotes: landlordRow.business_notes || '',
+          documentDisplayName:
+            landlordRow.business_name || landlordRow.full_name || 'RentRoost Landlord',
+          phone: landlordRow.business_phone || landlordRow.phone || '',
+          email: landlordRow.business_email || landlordRow.email || '',
+          address: landlordRow.business_address || landlordRow.address || '',
         }
       : {
           fullName: 'RentRoost Landlord',
           businessName: '',
+          businessAddress: '',
+          businessPhone: '',
+          businessEmail: '',
+          businessLogoUri: '',
+          businessNotes: '',
+          documentDisplayName: 'RentRoost Landlord',
           phone: '',
           email: '',
           address: '',
@@ -1051,6 +1084,18 @@ export async function getComprehensiveFinancialReportData(options = {}) {
       name: p.propertyName,
     })),
     flatAnalytics,
+    tenantDirectory: (tenantDirectoryRows || []).map((t) => ({
+      id: t.id,
+      fullName: t.full_name || '',
+      phone: t.phone || '',
+      email: t.email || '',
+      joiningDate: t.joining_date || '',
+      status: t.status || 'active',
+      propertyName: t.property_name || 'Unassigned',
+      flatNumber: t.flat_number || '-',
+      monthlyRent: roundCurrency(t.monthly_rent || 0),
+      securityDeposit: roundCurrency(t.security_deposit || 0),
+    })),
     rentTransactions: rentTransactions.map((tx) => ({
       id: tx.id,
       rentRecordId: tx.payment_id,

@@ -1,5 +1,6 @@
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useAppTheme } from '../context/ThemeContext';
 import { COLORS, COMPONENT_STYLES, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 /**
@@ -13,16 +14,23 @@ export default function SectionHeader({
   showAction = true,
   style,
 }) {
+  const { colors } = useAppTheme();
   const renderAction = showAction && typeof onActionPress === 'function';
 
   return (
     <View style={[styles.container, style]}>
       <View style={styles.textColumn}>
-        <Text style={styles.title} numberOfLines={1}>
+        <Text
+          style={[styles.title, { color: colors.headingText }]}
+          numberOfLines={1}
+        >
           {title}
         </Text>
         {subtitle ? (
-          <Text style={styles.subtitle} numberOfLines={1}>
+          <Text
+            style={[styles.subtitle, { color: colors.secondaryText }]}
+            numberOfLines={1}
+          >
             {subtitle}
           </Text>
         ) : null}
@@ -36,11 +44,13 @@ export default function SectionHeader({
           accessibilityRole="button"
           accessibilityLabel={`${actionLabel} ${title}`}
         >
-          <Text style={styles.actionText}>{actionLabel}</Text>
+          <Text style={[styles.actionText, { color: colors.secondaryEmerald }]}>
+            {actionLabel}
+          </Text>
           <Ionicons
             name="chevron-forward"
             size={15}
-            color={COLORS.secondaryEmerald}
+            color={colors.secondaryEmerald}
             style={styles.actionIcon}
           />
         </TouchableOpacity>

@@ -1,9 +1,8 @@
 import {
-  DefaultTheme,
   NavigationContainer,
   createNavigationContainerRef,
 } from '@react-navigation/native';
-import { COLORS } from '../styles/theme';
+import { useAppTheme } from '../context/ThemeContext';
 import RootStackNavigator from './RootStackNavigator';
 import { STACK_ROUTES } from './routes';
 
@@ -45,24 +44,13 @@ export function navigateFromNotification(data) {
   return false;
 }
 
-const RENTROOST_NAV_THEME = {
-  ...DefaultTheme,
-  colors: {
-    ...DefaultTheme.colors,
-    primary: COLORS.secondaryEmerald,
-    background: COLORS.background,
-    card: COLORS.white,
-    text: COLORS.primaryText,
-    border: COLORS.border,
-    notification: COLORS.error,
-  },
-};
-
 /**
  * Top-level navigation container for the RentRoost application.
  * Keep exactly one NavigationContainer mounted in the entire app.
  */
 export default function AppNavigator() {
+  const { navigationTheme } = useAppTheme();
+
   const handleContainerReady = () => {
     if (pendingNotificationData) {
       const nextData = pendingNotificationData;
@@ -75,7 +63,7 @@ export default function AppNavigator() {
     <NavigationContainer
       ref={navigationRef}
       onReady={handleContainerReady}
-      theme={RENTROOST_NAV_THEME}
+      theme={navigationTheme}
     >
       <RootStackNavigator />
     </NavigationContainer>

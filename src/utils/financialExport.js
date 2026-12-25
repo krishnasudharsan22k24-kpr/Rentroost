@@ -15,6 +15,8 @@ export const CSV_REPORT_TYPES = [
   { key: 'property_wise', label: 'Property-Wise Report' },
   { key: 'monthly_report', label: 'Monthly Financial Report' },
   { key: 'yearly_report', label: 'Yearly Financial Report' },
+  { key: 'tenant_list', label: 'Tenant Directory Export' },
+  { key: 'property_list', label: 'Property Portfolio Export' },
 ];
 
 function escapeHtml(value = '') {
@@ -280,7 +282,10 @@ export function buildFinancialReportHtml(reportData = {}) {
   </div>
 
   <div class="landlord-bar">
-    <div><strong>Landlord:</strong> ${escapeHtml(landlord.fullName || 'RentRoost Landlord')}</div>
+    <div>
+      <strong>${landlord.businessName ? 'Business / Landlord:' : 'Landlord:'}</strong> ${escapeHtml(landlord.documentDisplayName || landlord.businessName || landlord.fullName || 'RentRoost Landlord')}${landlord.businessName && landlord.fullName && landlord.businessName !== landlord.fullName ? ` (${escapeHtml(landlord.fullName)})` : ''}
+      ${landlord.address ? `<div>${escapeHtml(landlord.address)}</div>` : ''}
+    </div>
     <div>${escapeHtml(landlord.phone || '')}${landlord.email ? ` • ${escapeHtml(landlord.email)}` : ''}</div>
   </div>
 
@@ -699,6 +704,97 @@ export function buildFinancialCsvReport(reportData = {}, reportType = 'rent_coll
           'Maintenance Expenses (INR)',
           'Net Rental Income (INR)',
           'Security Deposits Collected Separately (INR)',
+        ],
+        rows
+      ),
+    };
+  }
+
+  if (reportType === 'tenant_list') {
+    const tenants = Array.isArray(reportData.tenantDirectory)
+      ? reportData.tenantDirectory
+      : [];
+    const rows = tenants.map((t) => [
+      t.fullName || '',
+      t.phone || '',
+      t.email || '',
+      t.propertyName || 'Unassigned',
+      t.flatNumber || '-',
+      t.joiningDate ? formatShortDate(t.joiningDate) : '',
+      formatINR(t.monthlyRent || 0),
+      formatINR(t.securityDeposit || 0),
+      String(t.status || 'active').toUpperCase(),
+    ]);
+    rows.push([
+      `TOTAL TENANTS: ${tenants.length}`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      formatINR(tenants.reduce((s, t) => s + Number(t.monthlyRent || 0), 0)),
+      formatINR(tenants.reduce((s, t) => s + Number(t.securityDeposit || 0), 0)),
+      '',
+    ]);
+    return {
+      fileNamePrefix: 'tenant_directory_export',
+      csvContent: buildCsvString(
+        [
+          'Tenant Name',
+          'Phone',
+          'Email',
+          'Property',
+          'Flat',
+          'Joining Date',
+          'Monthly Rent',
+          'Security Deposit',
+          'Status',
+        ],
+        rows
+      ),
+    };
+  }
+
+  if (reportType === 'property_list') {
+    const props = Array.isArray(reportData.propertyDirectory)
+      ? reportData.propertyDirectory
+      : Array.isArray(reportData.propertyAnalytics)
+      ? reportData.propertyAnalytics
+      : [];
+    const rows = props.map((p) => [
+      p.propertyName || p.property_name || '',
+      p.propertyType || p.property_type || '',
+      p.address || '',
+      p.totalFlats ?? p.total_flats ?? 0,
+      p.occupiedFlats ?? p.occupied_flats ?? 0,
+      p.vacantFlats ?? p.vacant_flats ?? 0,
+      formatINR(p.expectedRent ?? p.monthlyRentalValue ?? 0),
+    ]);
+    rows.push([
+      `TOTAL PROPERTIES: ${props.length}`,
+      '',
+      '',
+      props.reduce((s, p) => s + Number(p.totalFlats ?? p.total_flats ?? 0), 0),
+      props.reduce((s, p) => s + Number(p.occupiedFlats ?? p.occupied_flats ?? 0), 0),
+      props.reduce((s, p) => s + Number(p.vacantFlats ?? p.vacant_flats ?? 0), 0),
+      formatINR(
+        props.reduce(
+          (s, p) => s + Number(p.expectedRent ?? p.monthlyRentalValue ?? 0),
+          0
+        )
+      ),
+    ]);
+    return {
+      fileNamePrefix: 'property_portfolio_export',
+      csvContent: buildCsvString(
+        [
+          'Property Name',
+          'Property Type',
+          'Address',
+          'Total Flats',
+          'Occupied Flats',
+          'Vacant Flats',
+          'Monthly Rent / Expected',
         ],
         rows
       ),

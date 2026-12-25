@@ -1,158 +1,398 @@
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { CustomButton, CustomInput, Header, PrototypeNoticeCard } from '../components';
-import { COMPONENT_STYLES, SPACING } from '../styles/theme';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  CustomButton,
+  CustomInput,
+  Header,
+  LoadingIndicator,
+} from '../components';
+import { useAppTheme } from '../context/ThemeContext';
+import { getLandlordProfile, saveLandlordProfile } from '../database';
+import { RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
+import {
+  deleteStoredPhoto,
+  openPhotoPermissionsSettings,
+  pickMaintenancePhoto,
+} from '../utils/maintenancePhotoStorage';
 import { validateProfileForm } from '../utils/validators';
 
 /**
- * Landlord profile editing form with validation and Cancel/Save actions.
+ * Landlord Personal Profile edit form persisted permanently to SQLite.
  */
-export default function EditProfileScreen({ navigation, route, profile: propProfile }) {
-  const initialProfile = propProfile || route?.params?.profile || {};
+export default function EditProfileScreen({ navigation, route }) {
+  const { colors } = useAppTheme();
+  const initialParam = route?.params?.profile;
 
-  const [values, setValues] = useState({
-    fullName: initialProfile.fullName || '',
-    mobile: initialProfile.mobile || '',
-    email: initialProfile.email || '',
-    address: initialProfile.address || '',
-    businessName: initialProfile.businessName || '',
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const [permissionPrompt, setPermissionPrompt] = useState('');
+  const [originalPhotoUri, setOriginalPhotoUri] = useState('');
+  const [photoAvailable, setPhotoAvailable] = useState(true);
+
+  const [form, setForm] = useState({
+    fullName: initialParam?.fullName || '',
+    phone: initialParam?.phone || '',
+    email: initialParam?.email || '',
+    address: initialParam?.address || '',
+    city: initialParam?.city || '',
+    state: initialParam?.state || '',
+    pinCode: initialParam?.pinCode || '',
+    profilePhotoUri: initialParam?.profilePhotoUri || '',
   });
   const [errors, setErrors] = useState({});
-  const [validatedProfile, setValidatedProfile] = useState(null);
 
-  const handleBack = () => {
-    if (navigation && typeof navigation.goBack === 'function') {
-      navigation.goBack();
-    }
-  };
-
-  const updateField = (field, nextVal) => {
-    setValues((prev) => ({ ...prev, [field]: nextVal }));
-    if (errors[field]) {
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next[field];
-        return next;
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    try {
+      const saved = await getLandlordProfile();
+      setForm({
+        fullName: saved.fullName || initialParam?.fullName || '',
+        phone: saved.phone || initialParam?.phone || '',
+        email: saved.email || initialParam?.email || '',
+        address: saved.address || initialParam?.address || '',
+        city: saved.city || '',
+        state: saved.state || '',
+        pinCode: saved.pinCode || '',
+        profilePhotoUri: saved.profilePhotoUri || '',
       });
+      setOriginalPhotoUri(saved.profilePhotoUri || '');
+      setPhotoAvailable(
+        !saved.profilePhotoUri || Boolean(saved.profilePhotoAvailable)
+      );
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: error?.message || 'Unable to load landlord profile.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [initialParam]);
+
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
+
+  const updateField = (key, value) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (errors[key] || (key === 'phone' && errors.mobile)) {
+      setErrors((prev) => ({
+        ...prev,
+        [key]: '',
+        ...(key === 'phone' ? { mobile: '' } : {}),
+      }));
+    }
+    setFeedback(null);
+  };
+
+  const handlePickPhoto = async (source) => {
+    setPickingPhoto(true);
+    setPermissionPrompt('');
+    setFeedback(null);
+    try {
+      const result = await pickMaintenancePhoto({
+        source,
+        hint: 'landlord_profile_photo',
+      });
+      if (result.permissionDenied) {
+        setPermissionPrompt(
+          result.error ||
+            'Photo or camera permission was denied. Enable it in Android Settings to pick a profile photo.'
+        );
+        return;
+      }
+      if (result.error) {
+        setFeedback({
+          type: 'error',
+          text: result.error,
+        });
+        return;
+      }
+      if (result.canceled || !result.asset?.uri) return;
+      const prevTemp = form.profilePhotoUri;
+      if (prevTemp && prevTemp !== originalPhotoUri) {
+        await deleteStoredPhoto(prevTemp).catch(() => {});
+      }
+      setForm((prev) => ({ ...prev, profilePhotoUri: result.asset.uri }));
+      setPhotoAvailable(true);
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: error?.message || 'Failed to attach profile photograph.',
+      });
+    } finally {
+      setPickingPhoto(false);
     }
   };
 
-  const handleSave = () => {
-    const result = validateProfileForm(values);
-    if (!result.isValid) {
-      setErrors(result.errors);
+  const handleRemovePhoto = () => {
+    setForm((prev) => ({ ...prev, profilePhotoUri: '' }));
+    setPhotoAvailable(true);
+    setFeedback(null);
+  };
+
+  const handleSave = async () => {
+    const validation = validateProfileForm({ ...form, mobile: form.phone });
+    if (!validation.isValid) {
+      setErrors(validation.errors);
+      setFeedback({
+        type: 'error',
+        text: 'Please correct the highlighted fields.',
+      });
       return;
     }
-    setErrors({});
-    setValidatedProfile({
-      fullName: values.fullName.trim(),
-      mobile: result.normalizedMobile,
-      email: values.email.trim(),
-      address: values.address.trim(),
-      businessName: values.businessName.trim(),
-    });
+
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await saveLandlordProfile(form);
+      if (originalPhotoUri && originalPhotoUri !== form.profilePhotoUri) {
+        await deleteStoredPhoto(originalPhotoUri).catch(() => {});
+      }
+      setOriginalPhotoUri(form.profilePhotoUri);
+      navigation.goBack();
+    } catch (error) {
+      if (error?.validationErrors) {
+        setErrors(error.validationErrors);
+      }
+      setFeedback({
+        type: 'error',
+        text: error?.message || 'Unable to save landlord profile.',
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <Header
-        title="Edit Profile"
-        subtitle="Landlord Contact & Business Info"
-        showBack
-        onBackPress={handleBack}
+        title="Edit Landlord Profile"
+        subtitle="Saved locally on this Android device"
+        onBackPress={() => navigation.goBack()}
       />
 
-      {validatedProfile ? (
-        <PrototypeNoticeCard
-          title="Profile Validated (UI Prototype)"
-          message={`Landlord profile for "${validatedProfile.fullName}" passed validation. Persistent saving to SQLite will be connected later.`}
-          actions={[
-            {
-              title: 'Continue Editing',
-              variant: 'outlined',
-              onPress: () => setValidatedProfile(null),
-            },
-            {
-              title: 'Back to Profile',
-              variant: 'primary',
-              onPress: handleBack,
-            },
-          ]}
-        />
+      {loading ? (
+        <LoadingIndicator message="Loading landlord profile..." />
       ) : (
         <KeyboardAvoidingView
           style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <ScrollView
-            style={styles.flex}
             contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
           >
-            <View style={styles.card}>
+            {feedback ? (
+              <View
+                style={[
+                  styles.feedbackBanner,
+                  {
+                    backgroundColor:
+                      feedback.type === 'error'
+                        ? colors.errorSoft
+                        : colors.successSoft,
+                    borderColor:
+                      feedback.type === 'error' ? colors.error : colors.success,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.feedbackText,
+                    {
+                      color:
+                        feedback.type === 'error' ? colors.error : colors.success,
+                    },
+                  ]}
+                >
+                  {feedback.text}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* PROFILE PHOTO PICKER */}
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.cardBg, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: colors.headingText }]}>
+                Profile Photograph
+              </Text>
+
+              <View style={styles.photoRow}>
+                {form.profilePhotoUri && photoAvailable ? (
+                  <Image
+                    source={{ uri: form.profilePhotoUri }}
+                    style={styles.avatarPreview}
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.avatarPlaceholder,
+                      {
+                        backgroundColor: colors.surfaceElevated,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="person-outline"
+                      size={30}
+                      color={colors.secondaryText}
+                    />
+                  </View>
+                )}
+
+                <View style={styles.photoControls}>
+                  <View style={styles.photoButtons}>
+                    <CustomButton
+                      title={pickingPhoto ? 'Selecting...' : 'Gallery'}
+                      variant="outlined"
+                      onPress={() => handlePickPhoto('gallery')}
+                      disabled={pickingPhoto || saving}
+                      style={styles.smallBtn}
+                    />
+                    <CustomButton
+                      title="Camera"
+                      variant="outlined"
+                      onPress={() => handlePickPhoto('camera')}
+                      disabled={pickingPhoto || saving}
+                      style={styles.smallBtn}
+                    />
+                  </View>
+                  {form.profilePhotoUri ? (
+                    <CustomButton
+                      title="Remove Photo"
+                      variant="secondary"
+                      onPress={handleRemovePhoto}
+                      disabled={saving}
+                      style={styles.removeBtn}
+                    />
+                  ) : null}
+                </View>
+              </View>
+
+              {permissionPrompt ? (
+                <View
+                  style={[
+                    styles.permissionBox,
+                    {
+                      backgroundColor: colors.warningSoft,
+                      borderColor: colors.warning,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.permissionText, { color: colors.warning }]}>
+                    {permissionPrompt}
+                  </Text>
+                  <CustomButton
+                    title="Open Android Settings"
+                    variant="outlined"
+                    onPress={openPhotoPermissionsSettings}
+                  />
+                </View>
+              ) : null}
+            </View>
+
+            {/* PERSONAL INFORMATION */}
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.cardBg, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.sectionTitle, { color: colors.headingText }]}>
+                Landlord Personal Details
+              </Text>
+
               <CustomInput
-                label="Landlord Name"
-                required
-                value={values.fullName}
-                onChangeText={(t) => updateField('fullName', t)}
-                placeholder="e.g., Rajesh Kulkarni"
+                label="Full Name"
+                value={form.fullName}
+                onChangeText={(text) => updateField('fullName', text)}
+                placeholder="Enter full name"
                 error={errors.fullName}
-              />
-
-              <CustomInput
-                label="Mobile Number"
                 required
-                value={values.mobile}
-                onChangeText={(t) => updateField('mobile', t)}
-                placeholder="10-digit mobile (e.g., 9876543210)"
-                keyboardType="phone-pad"
-                maxLength={14}
-                error={errors.mobile}
               />
-
+              <CustomInput
+                label="Phone Number"
+                value={form.phone}
+                onChangeText={(text) => updateField('phone', text)}
+                placeholder="10-digit Indian mobile number"
+                keyboardType="phone-pad"
+                error={errors.mobile || errors.phone}
+                required
+              />
               <CustomInput
                 label="Email Address"
-                value={values.email}
-                onChangeText={(t) => updateField('email', t)}
-                placeholder="Optional (e.g., landlord@example.com)"
+                value={form.email}
+                onChangeText={(text) => updateField('email', text)}
+                placeholder="landlord@example.com"
                 keyboardType="email-address"
                 autoCapitalize="none"
                 error={errors.email}
               />
-
               <CustomInput
-                label="Address"
-                required
-                value={values.address}
-                onChangeText={(t) => updateField('address', t)}
-                placeholder="Full mailing address for rent receipts"
+                label="Residential Address"
+                value={form.address}
+                onChangeText={(text) => updateField('address', text)}
+                placeholder="House / street / locality"
                 multiline
-                numberOfLines={3}
                 error={errors.address}
+                required
               />
-
               <CustomInput
-                label="Optional Business Name"
-                value={values.businessName}
-                onChangeText={(t) => updateField('businessName', t)}
-                placeholder="Optional (e.g., Kulkarni Properties)"
-                style={styles.lastField}
+                label="City"
+                value={form.city}
+                onChangeText={(text) => updateField('city', text)}
+                placeholder="e.g., Bengaluru"
+              />
+              <CustomInput
+                label="State"
+                value={form.state}
+                onChangeText={(text) => updateField('state', text)}
+                placeholder="e.g., Karnataka"
+              />
+              <CustomInput
+                label="PIN Code"
+                value={form.pinCode}
+                onChangeText={(text) => updateField('pinCode', text)}
+                placeholder="6-digit PIN code (e.g., 560001)"
+                keyboardType="number-pad"
+                maxLength={6}
+                error={errors.pinCode}
               />
             </View>
 
-            <View style={styles.actionsRow}>
+            <View style={styles.actions}>
               <CustomButton
                 title="Cancel"
                 variant="outlined"
-                onPress={handleBack}
-                style={styles.actionButton}
+                onPress={() => navigation.goBack()}
+                disabled={saving}
+                style={styles.actionBtn}
               />
               <CustomButton
                 title="Save Profile"
                 variant="primary"
                 onPress={handleSave}
-                style={styles.actionButton}
+                loading={saving}
+                disabled={saving}
+                style={styles.actionBtn}
               />
             </View>
           </ScrollView>
@@ -163,29 +403,53 @@ export default function EditProfileScreen({ navigation, route, profile: propProf
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    ...COMPONENT_STYLES.screenContainer,
+  flex: { flex: 1 },
+  container: { flex: 1 },
+  scrollContent: { padding: SPACING.LG, paddingBottom: SPACING.XXXL },
+  feedbackBanner: {
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.LG,
   },
-  flex: {
-    flex: 1,
-  },
-  scrollContent: {
-    ...COMPONENT_STYLES.screenContentContainer,
-    paddingTop: SPACING.LG,
-  },
+  feedbackText: { ...TYPOGRAPHY.bodySecondary, fontWeight: '600' },
   card: {
-    ...COMPONENT_STYLES.whiteCard,
+    borderRadius: RADIUS.card,
+    borderWidth: 1,
+    padding: SPACING.LG,
     marginBottom: SPACING.LG,
   },
-  lastField: {
-    marginBottom: 0,
-  },
-  actionsRow: {
+  sectionTitle: { ...TYPOGRAPHY.cardTitle, marginBottom: SPACING.MD },
+  photoRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: SPACING.MD,
-    marginBottom: SPACING.LG,
   },
-  actionButton: {
-    flex: 1,
+  avatarPreview: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
   },
+  avatarPlaceholder: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoControls: { flex: 1 },
+  photoButtons: { flexDirection: 'row', gap: SPACING.SM },
+  smallBtn: { flex: 1 },
+  removeBtn: { marginTop: SPACING.SM },
+  permissionBox: {
+    marginTop: SPACING.MD,
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    gap: SPACING.SM,
+  },
+  permissionText: { ...TYPOGRAPHY.caption, fontWeight: '600' },
+  actions: { flexDirection: 'row', gap: SPACING.MD, marginTop: SPACING.SM },
+  actionBtn: { flex: 1 },
 });

@@ -6,7 +6,8 @@ import PaymentsScreen from '../screens/PaymentsScreen';
 import PropertiesScreen from '../screens/PropertiesScreen';
 import ReportsScreen from '../screens/ReportsScreen';
 import TenantsScreen from '../screens/TenantsScreen';
-import { COLORS, SPACING, TYPOGRAPHY } from '../styles/theme';
+import { useAppTheme } from '../context/ThemeContext';
+import { SPACING, TYPOGRAPHY } from '../styles/theme';
 import { TAB_ROUTES } from './routes';
 
 const Tab = createBottomTabNavigator();
@@ -24,6 +25,7 @@ const TAB_ICON_MAP = {
  */
 export default function MainTabNavigator() {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
   const bottomPadding = Math.max(insets.bottom, SPACING.SM);
 
   return (
@@ -33,12 +35,12 @@ export default function MainTabNavigator() {
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarHideOnKeyboard: true,
-        tabBarActiveTintColor: COLORS.secondaryEmerald,
-        tabBarInactiveTintColor: COLORS.secondaryText,
+        tabBarActiveTintColor: colors.secondaryEmerald,
+        tabBarInactiveTintColor: colors.secondaryText,
         tabBarStyle: {
-          backgroundColor: COLORS.white,
+          backgroundColor: colors.cardBg,
           borderTopWidth: 1,
-          borderTopColor: COLORS.border,
+          borderTopColor: colors.border,
           paddingTop: SPACING.XS + 2,
           paddingBottom: bottomPadding,
           height: 58 + bottomPadding,

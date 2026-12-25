@@ -2,7 +2,7 @@
 
 - **Database Filename:** `rentroost.db`
 - **Engine & Driver:** SQLite via `expo-sqlite` (`~58.0.20`) in persistent device storage
-- **Current Schema Version:** `7` (`PRAGMA user_version = 7`)
+- **Current Schema Version:** `8` (`PRAGMA user_version = 8`)
 
 ---
 
@@ -42,8 +42,8 @@
    - `id` (`TEXT PRIMARY KEY`), `property_id`, `maintenance_id`, `title` (`NOT NULL`), `category`, `amount` (`NOT NULL`, `>= 0`), `expense_date` (`NOT NULL`), `description`, `attachment_uri`, `created_at`, `updated_at`
 10. **`settings`**
     - `id` (`TEXT PRIMARY KEY`), `setting_key` (`UNIQUE NOT NULL`), `setting_value`, `updated_at`
-11. **`landlord_profile`**
-    - `id` (`TEXT PRIMARY KEY`), `full_name`, `phone`, `email`, `address`, `business_name`, `created_at`, `updated_at`
+11. **`landlord_profile`** (extended in migration version `8`)
+    - `id` (`TEXT PRIMARY KEY`), `full_name`, `profile_photo_uri`, `phone`, `email`, `address`, `city`, `state`, `pincode`, `business_name`, `business_address`, `business_phone`, `business_email`, `business_logo_uri`, `business_notes`, `created_at`, `updated_at`
 12. **`tenant_assignments`** (added in migration version `2`)
     - `id` (`TEXT PRIMARY KEY`), `tenant_id` (`NOT NULL`), `property_id` (`NOT NULL`), `flat_id` (`NOT NULL`), `joining_date` (`NOT NULL`), `monthly_rent` (`NOT NULL`, `> 0`), `security_deposit` (`>= 0`), `status` (`'active' | 'completed' | 'inactive'`), `end_date` (`>= joining_date`), `created_at`, `updated_at`
     - Partial unique indexes enforce at most one active tenant per flat and at most one active flat per tenant while preserving completed assignment history.
@@ -119,12 +119,12 @@
 
 Migrations are tracked using SQLite `PRAGMA user_version` in `src/database/schema.js`.
 
-To add a future table (for example, `audit_log` in version `8`):
-1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `7` to `8`.
+To add a future table (for example, `audit_log` in version `9`):
+1. Increment `LATEST_SCHEMA_VERSION` in `src/database/schema.js` from `8` to `9`.
 2. Append a new entry to `MIGRATIONS`:
    ```js
    {
-     version: 8,
+     version: 9,
      name: 'add_audit_log_table',
      statements: [
        `CREATE TABLE IF NOT EXISTS audit_log (...);`,
@@ -132,7 +132,7 @@ To add a future table (for example, `audit_log` in version `8`):
      ],
    }
    ```
-3. Do not edit or drop existing Version 1-7 tables unless writing an explicit additive/alter migration step. Each migration runs inside a transaction and updates `PRAGMA user_version` only after all statements succeed.
+3. Do not edit or drop existing Version 1-8 tables unless writing an explicit additive/alter migration step. Each migration runs inside a transaction and updates `PRAGMA user_version` only after all statements succeed.
 
 ---
 

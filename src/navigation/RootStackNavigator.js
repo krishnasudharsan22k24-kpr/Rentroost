@@ -1,4 +1,5 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import AboutScreen from '../screens/AboutScreen';
 import AddAgreementScreen from '../screens/AddAgreementScreen';
 import AddExpenseScreen from '../screens/AddExpenseScreen';
 import AddFlatScreen from '../screens/AddFlatScreen';
@@ -7,6 +8,9 @@ import AddPropertyScreen from '../screens/AddPropertyScreen';
 import AddTenantScreen from '../screens/AddTenantScreen';
 import AgreementDetailsScreen from '../screens/AgreementDetailsScreen';
 import AgreementsScreen from '../screens/AgreementsScreen';
+import AppearanceSettingsScreen from '../screens/AppearanceSettingsScreen';
+import BackupRestoreScreen from '../screens/BackupRestoreScreen';
+import BusinessInfoScreen from '../screens/BusinessInfoScreen';
 import DepositDetailsScreen from '../screens/DepositDetailsScreen';
 import DepositsScreen from '../screens/DepositsScreen';
 import EditAgreementScreen from '../screens/EditAgreementScreen';
@@ -36,7 +40,7 @@ import RefundDepositScreen from '../screens/RefundDepositScreen';
 import ServiceProvidersScreen from '../screens/ServiceProvidersScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import TenantDetailsScreen from '../screens/TenantDetailsScreen';
-import { COLORS } from '../styles/theme';
+import { useAppTheme } from '../context/ThemeContext';
 import MainTabNavigator from './MainTabNavigator';
 import { STACK_ROUTES } from './routes';
 
@@ -46,12 +50,14 @@ const Stack = createNativeStackNavigator();
  * Root native stack navigator hosting MainTabs and secondary workflow screens.
  */
 export default function RootStackNavigator() {
+  const { colors } = useAppTheme();
+
   return (
     <Stack.Navigator
       initialRouteName={STACK_ROUTES.MAIN_TABS}
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: COLORS.background },
+        contentStyle: { backgroundColor: colors.background },
         animation: 'slide_from_right',
       }}
     >
@@ -165,6 +171,22 @@ export default function RootStackNavigator() {
         component={LandlordProfileScreen}
       />
       <Stack.Screen name={STACK_ROUTES.EDIT_PROFILE} component={EditProfileScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.BUSINESS_INFO}
+        component={BusinessInfoScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.APPEARANCE_SETTINGS}
+        component={AppearanceSettingsScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.BACKUP_RESTORE}
+        component={BackupRestoreScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.ABOUT_RENTROOST}
+        component={AboutScreen}
+      />
     </Stack.Navigator>
   );
 }

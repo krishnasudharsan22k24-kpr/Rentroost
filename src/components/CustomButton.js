@@ -1,4 +1,5 @@
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useAppTheme } from '../context/ThemeContext';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 const VARIANT_MAP = {
@@ -60,14 +61,24 @@ export default function CustomButton({
   textStyle,
   accessibilityLabel,
 }) {
+  const { isDark, colors } = useAppTheme();
   const palette = VARIANT_MAP[variant] || VARIANT_MAP.primary;
   const isDisabled = disabled || loading;
   const resolvedWidth = width !== undefined ? width : fullWidth ? '100%' : undefined;
+  const outlinedContainerOverride =
+    isDark && variant === 'outlined'
+      ? { backgroundColor: colors.cardBg, borderColor: colors.border }
+      : null;
+  const outlinedTextOverride =
+    isDark && variant === 'outlined' ? { color: colors.headingText } : null;
+  const resolvedIndicatorColor =
+    isDark && variant === 'outlined' ? colors.headingText : palette.indicatorColor;
 
   return (
     <TouchableOpacity
       style={[
         palette.container,
+        outlinedContainerOverride,
         resolvedWidth !== undefined ? { width: resolvedWidth } : null,
         isDisabled ? styles.disabled : null,
         style,
@@ -83,15 +94,19 @@ export default function CustomButton({
         <View style={styles.contentRow}>
           <ActivityIndicator
             size="small"
-            color={palette.indicatorColor}
+            color={resolvedIndicatorColor}
             style={styles.spinner}
           />
-          <Text style={[palette.text, textStyle]}>{title}</Text>
+          <Text style={[palette.text, outlinedTextOverride, textStyle]}>
+            {title}
+          </Text>
         </View>
       ) : (
         <View style={styles.contentRow}>
           {leftIcon ? <View style={styles.iconSlot}>{leftIcon}</View> : null}
-          <Text style={[palette.text, textStyle]}>{title}</Text>
+          <Text style={[palette.text, outlinedTextOverride, textStyle]}>
+            {title}
+          </Text>
         </View>
       )}
     </TouchableOpacity>

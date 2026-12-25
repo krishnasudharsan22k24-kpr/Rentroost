@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useAppTheme } from '../context/ThemeContext';
 import { COLORS, COMPONENT_STYLES, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 /**
@@ -28,6 +29,7 @@ export default function CustomInput({
   inputStyle,
   accessibilityLabel,
 }) {
+  const { colors } = useAppTheme();
   const [isFocused, setIsFocused] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
@@ -37,7 +39,7 @@ export default function CustomInput({
   return (
     <View style={[styles.container, style]}>
       {label ? (
-        <Text style={styles.label}>
+        <Text style={[styles.label, { color: colors.headingText }]}>
           {label}
           {required ? <Text style={styles.requiredMark}> *</Text> : null}
         </Text>
@@ -46,17 +48,26 @@ export default function CustomInput({
       <View
         style={[
           styles.inputWrapper,
+          {
+            backgroundColor: colors.cardBg,
+            borderColor: colors.border,
+          },
           multiline ? styles.multilineWrapper : null,
           isFocused && isEditable ? COMPONENT_STYLES.textInputFocused : null,
           error ? COMPONENT_STYLES.textInputError : null,
-          !isEditable ? styles.disabledWrapper : null,
+          !isEditable
+            ? {
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.border,
+              }
+            : null,
         ]}
       >
         <TextInput
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={COLORS.mutedText}
+          placeholderTextColor={colors.mutedText}
           multiline={multiline}
           numberOfLines={multiline ? numberOfLines : 1}
           textAlignVertical={multiline ? 'top' : 'center'}
@@ -72,8 +83,9 @@ export default function CustomInput({
           accessibilityState={{ disabled: !isEditable }}
           style={[
             styles.input,
+            { color: colors.primaryText },
             multiline ? styles.multilineInput : null,
-            !isEditable ? styles.disabledInput : null,
+            !isEditable ? { color: colors.secondaryText } : null,
             inputStyle,
           ]}
         />
@@ -89,7 +101,7 @@ export default function CustomInput({
             <Ionicons
               name={isPasswordVisible ? 'eye-off-outline' : 'eye-outline'}
               size={20}
-              color={COLORS.secondaryText}
+              color={colors.secondaryText}
             />
           </TouchableOpacity>
         ) : null}
