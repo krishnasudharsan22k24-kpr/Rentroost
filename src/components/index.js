@@ -1,3 +1,4 @@
+export { default as AgreementForm } from './AgreementForm';
 export { default as BrandBadge } from './BrandBadge';
 export { default as ConfirmationDialog } from './ConfirmationDialog';
 export { default as CustomButton } from './CustomButton';

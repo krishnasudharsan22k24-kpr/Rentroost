@@ -12,11 +12,15 @@ expo-env.d.ts
 # Native
 .kotlin/
 *.orig.*
+*.apk
+*.aab
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
 *.mobileprovision
+credentials.json
 
 # Metro
 .metro-health-check*
@@ -31,6 +35,7 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
 
 # typescript

@@ -53,6 +53,7 @@ function buildFallbackDetails(tenantObj) {
     latestAssignment: null,
     assignmentHistory: [],
     agreement: tenantObj.agreement || null,
+    depositSummary: null,
     paymentHistory: Array.isArray(tenantObj.paymentHistory)
       ? tenantObj.paymentHistory
       : [],
@@ -235,9 +236,16 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
     latestAssignment,
     assignmentHistory = [],
     agreement,
+    depositSummary = null,
     paymentHistory = [],
     depositAmount = 0,
   } = details;
+
+  const depositOriginal = depositSummary?.originalDeposit ?? depositAmount;
+  const depositRefunded = depositSummary?.refundedAmount ?? 0;
+  const depositRemaining = depositSummary?.remainingBalance ?? depositOriginal;
+  const depositBadgeStatus = depositSummary?.badgeStatus || (depositRemaining > 0 ? 'Paid' : 'Pending');
+  const depositStatusLabel = depositSummary?.statusLabel || (depositOriginal > 0 ? 'Held' : 'Pending');
 
   const displayRental = activeAssignment || latestAssignment || tenant;
   const initials = getInitials(tenant.fullName);
@@ -494,7 +502,17 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
         )}
 
         {/* SECURITY DEPOSIT INFORMATION */}
-        <SectionHeader title="Security Deposit" />
+        <SectionHeader
+          title="Security Deposit"
+          actionLabel={depositSummary?.depositId ? 'View Ledger' : 'Deposits'}
+          onActionPress={() =>
+            depositSummary?.depositId
+              ? navigation?.navigate(STACK_ROUTES.DEPOSIT_DETAILS, {
+                  depositId: depositSummary.depositId,
+                })
+              : navigation?.navigate(STACK_ROUTES.DEPOSITS)
+          }
+        />
         <View style={styles.card}>
           <View style={styles.depositTop}>
             <View style={styles.depositIconBox}>
@@ -505,38 +523,76 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
               />
             </View>
             <View style={styles.depositCopy}>
-              <Text style={styles.depositTitle}>{formatINR(depositAmount)}</Text>
+              <Text style={styles.depositTitle}>{formatINR(depositRemaining)}</Text>
               <Text style={styles.depositCaption}>
-                {depositAmount > 0
-                  ? 'Recorded security deposit amount'
+                {depositSummary
+                  ? `Refundable balance • Agreement ${depositSummary.agreementNumber}`
+                  : depositOriginal > 0
+                  ? 'Recorded deposit on tenancy assignment'
                   : 'No security deposit recorded yet'}
               </Text>
             </View>
             <StatusBadge
-              status={depositAmount > 0 ? 'Paid' : 'Pending'}
-              label={depositAmount > 0 ? 'Held' : 'Pending'}
+              status={depositBadgeStatus}
+              label={depositStatusLabel}
               size="sm"
             />
           </View>
+          {depositSummary ? (
+            <>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Original Deposit</Text>
+                <Text style={styles.detailValue}>{formatINR(depositOriginal)}</Text>
+              </View>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Total Refunded</Text>
+                <Text style={styles.detailValue}>{formatINR(depositRefunded)}</Text>
+              </View>
+            </>
+          ) : null}
         </View>
 
         {/* RENTAL AGREEMENT */}
         <SectionHeader
           title="Rental Agreement"
-          actionLabel="View Agreement"
+          actionLabel={agreement?.id ? 'View Details' : 'Agreements'}
           onActionPress={() =>
-            navigation?.navigate(STACK_ROUTES.AGREEMENTS, { tenant })
+            agreement?.id
+              ? navigation?.navigate(STACK_ROUTES.AGREEMENT_DETAILS, {
+                  agreementId: agreement.id,
+                  agreement,
+                })
+              : navigation?.navigate(STACK_ROUTES.AGREEMENTS, {
+                  tenantId: tenant.id,
+                  tenant,
+                })
           }
         />
         <View style={styles.card}>
           {agreement ? (
             <>
+              {agreement.agreementNumber ? (
+                <>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Agreement No.</Text>
+                    <Text style={styles.detailValue}>{agreement.agreementNumber}</Text>
+                  </View>
+                  <View style={styles.rowDivider} />
+                </>
+              ) : null}
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Lease Term</Text>
                 <Text style={styles.detailValue}>
                   {formatShortDate(agreement.startDate)} –{' '}
                   {formatShortDate(agreement.endDate)}
                 </Text>
+              </View>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Monthly Rent</Text>
+                <Text style={styles.detailValue}>{formatINR(agreement.monthlyRent)}</Text>
               </View>
               <View style={styles.rowDivider} />
               <View style={styles.detailRow}>
@@ -556,7 +612,7 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
                 style={styles.inlineNoticeIcon}
               />
               <Text style={styles.inlineNoticeText}>
-                No rental agreement linked yet. Agreements will appear once created in Agreement Management.
+                No rental agreement linked yet. Create one in Agreement Management to track lease terms and deposits.
               </Text>
             </View>
           )}
@@ -661,10 +717,36 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
               />
             }
             onPress={() =>
-              navigation?.navigate(STACK_ROUTES.AGREEMENTS, {
-                tenantId: tenant.id,
-                tenant,
-              })
+              agreement?.id
+                ? navigation?.navigate(STACK_ROUTES.AGREEMENT_DETAILS, {
+                    agreementId: agreement.id,
+                    agreement,
+                  })
+                : navigation?.navigate(STACK_ROUTES.AGREEMENTS, {
+                    tenantId: tenant.id,
+                    tenant,
+                  })
+            }
+            fullWidth
+            style={styles.buttonGap}
+          />
+
+          <CustomButton
+            title="View Deposit History"
+            variant="outlined"
+            leftIcon={
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={18}
+                color={COLORS.primaryNavy}
+              />
+            }
+            onPress={() =>
+              depositSummary?.depositId
+                ? navigation?.navigate(STACK_ROUTES.DEPOSIT_DETAILS, {
+                    depositId: depositSummary.depositId,
+                  })
+                : navigation?.navigate(STACK_ROUTES.DEPOSITS)
             }
             fullWidth
             style={styles.buttonGap}

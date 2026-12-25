@@ -4,7 +4,7 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 2;
+export const LATEST_SCHEMA_VERSION = 3;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
@@ -13,6 +13,7 @@ export const TABLE_NAMES = {
   TENANT_ASSIGNMENTS: 'tenant_assignments',
   AGREEMENTS: 'agreements',
   DEPOSITS: 'deposits',
+  DEPOSIT_TRANSACTIONS: 'deposit_transactions',
   PAYMENTS: 'payments',
   PAYMENT_TRANSACTIONS: 'payment_transactions',
   MAINTENANCE: 'maintenance',
@@ -261,6 +262,34 @@ export const MIGRATIONS = [
         ON tenant_assignments(flat_id);`,
       `CREATE INDEX IF NOT EXISTS idx_tenant_assignments_status
         ON tenant_assignments(status);`,
+    ],
+  },
+  {
+    version: 3,
+    name: 'add_agreement_assignment_fk_and_deposit_transactions',
+    statements: [
+      `ALTER TABLE agreements ADD COLUMN tenant_assignment_id TEXT REFERENCES tenant_assignments(id) ON DELETE RESTRICT ON UPDATE CASCADE;`,
+      `ALTER TABLE agreements ADD COLUMN document_name TEXT;`,
+      `ALTER TABLE agreements ADD COLUMN document_size INTEGER CHECK(document_size IS NULL OR document_size >= 0);`,
+      `CREATE INDEX IF NOT EXISTS idx_agreements_tenant_assignment_id ON agreements(tenant_assignment_id);`,
+      `CREATE TABLE IF NOT EXISTS deposit_transactions (
+        id TEXT PRIMARY KEY NOT NULL,
+        deposit_id TEXT NOT NULL,
+        transaction_type TEXT NOT NULL CHECK(lower(transaction_type) IN ('received', 'refund')),
+        amount REAL NOT NULL CHECK(amount > 0),
+        transaction_date TEXT NOT NULL,
+        payment_method TEXT,
+        reference TEXT,
+        description TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (deposit_id) REFERENCES deposits(id) ON DELETE RESTRICT ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_deposit_transactions_deposit_id
+        ON deposit_transactions(deposit_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_deposit_transactions_type
+        ON deposit_transactions(transaction_type);`,
+      `CREATE INDEX IF NOT EXISTS idx_deposit_transactions_date
+        ON deposit_transactions(transaction_date);`,
     ],
   },
 ];

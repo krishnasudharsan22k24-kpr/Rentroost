@@ -7,7 +7,9 @@ import AddPropertyScreen from '../screens/AddPropertyScreen';
 import AddTenantScreen from '../screens/AddTenantScreen';
 import AgreementDetailsScreen from '../screens/AgreementDetailsScreen';
 import AgreementsScreen from '../screens/AgreementsScreen';
+import DepositDetailsScreen from '../screens/DepositDetailsScreen';
 import DepositsScreen from '../screens/DepositsScreen';
+import EditAgreementScreen from '../screens/EditAgreementScreen';
 import EditFlatScreen from '../screens/EditFlatScreen';
 import EditProfileScreen from '../screens/EditProfileScreen';
 import EditPropertyScreen from '../screens/EditPropertyScreen';
@@ -86,10 +88,18 @@ export default function RootStackNavigator() {
         component={AddAgreementScreen}
       />
       <Stack.Screen
+        name={STACK_ROUTES.EDIT_AGREEMENT}
+        component={EditAgreementScreen}
+      />
+      <Stack.Screen
         name={STACK_ROUTES.AGREEMENT_DETAILS}
         component={AgreementDetailsScreen}
       />
       <Stack.Screen name={STACK_ROUTES.DEPOSITS} component={DepositsScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.DEPOSIT_DETAILS}
+        component={DepositDetailsScreen}
+      />
       <Stack.Screen
         name={STACK_ROUTES.REFUND_DEPOSIT}
         component={RefundDepositScreen}

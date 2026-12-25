@@ -2,6 +2,11 @@ import { executeInTransaction, getDatabase } from './database';
 import { ALL_TABLES } from './schema';
 
 const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+const TABLES_WITHOUT_CREATED_AT = new Set(['settings']);
+const TABLES_WITHOUT_UPDATED_AT = new Set([
+  'payment_transactions',
+  'deposit_transactions',
+]);
 
 let idSequence = 0;
 
@@ -122,12 +127,10 @@ export async function insertRecord(tableName, record = {}, dbOverride = null) {
     ...record,
   };
 
-  if (tableName !== 'settings' && payload.created_at === undefined) {
-    if (tableName !== 'payment_transactions' || record.created_at === undefined) {
-      payload.created_at = nowIso;
-    }
+  if (!TABLES_WITHOUT_CREATED_AT.has(tableName) && payload.created_at === undefined) {
+    payload.created_at = nowIso;
   }
-  if (tableName !== 'payment_transactions' && payload.updated_at === undefined) {
+  if (!TABLES_WITHOUT_UPDATED_AT.has(tableName) && payload.updated_at === undefined) {
     payload.updated_at = nowIso;
   }
 
@@ -212,7 +215,7 @@ export async function updateRecord(tableName, id, updates = {}, dbOverride = nul
 
   const payload = { ...updates };
   delete payload.id;
-  if (tableName !== 'payment_transactions' && payload.updated_at === undefined) {
+  if (!TABLES_WITHOUT_UPDATED_AT.has(tableName) && payload.updated_at === undefined) {
     payload.updated_at = new Date().toISOString();
   }
 

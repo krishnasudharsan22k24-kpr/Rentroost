@@ -31,6 +31,11 @@
       "expo-sqlite",
       "expo-sharing",
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "1e30b6be-34ed-4fd2-a167-501c04552295"
+      }
+    }
   }
 }

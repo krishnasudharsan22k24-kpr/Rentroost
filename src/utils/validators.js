@@ -405,16 +405,13 @@ export function validateAgreementForm(values = {}) {
     errors.monthlyRent = 'Enter a valid monthly rent greater than ₹0.';
   }
 
-  const deposit = Number(String(values.securityDeposit ?? '').trim());
-  if (
-    !String(values.securityDeposit ?? '').trim() ||
-    !Number.isFinite(deposit) ||
-    deposit < 0
-  ) {
+  const depositRaw = String(values.securityDeposit ?? '').trim();
+  const deposit = Number(depositRaw);
+  if (depositRaw === '' || !Number.isFinite(deposit) || deposit < 0) {
     errors.securityDeposit = 'Enter a valid security deposit (₹0 or more).';
   }
 
-  if (!AGREEMENT_STATUSES.includes(values.status)) {
+  if (values.status !== undefined && !AGREEMENT_STATUSES.includes(values.status)) {
     errors.status = 'Select a valid agreement status.';
   }
 

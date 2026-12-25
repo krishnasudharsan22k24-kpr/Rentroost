@@ -19,6 +19,7 @@ import {
   getTenantAssignmentHistory,
   updateTenantAssignment,
 } from './tenantAssignmentRepository';
+import { computeAgreementStatus } from './agreementRepository';
 
 const TENANT_DIRECTORY_SELECT = `
   SELECT
@@ -578,7 +579,7 @@ export async function getTenantRentalDetails(tenantId) {
     return null;
   }
 
-  const [assignmentHistory, agreementRows, paymentRows] = await Promise.all([
+  const [assignmentHistory, agreementRows, paymentRows, depositRows] = await Promise.all([
     getTenantAssignmentHistory(validId),
     executeQuery(
       `SELECT a.*, p.property_name, f.flat_number
@@ -597,23 +598,89 @@ export async function getTenantRentalDetails(tenantId) {
        ORDER BY pay.billing_month DESC, datetime(pay.created_at) DESC;`,
       [validId]
     ),
+    executeQuery(
+      `SELECT
+         d.id AS deposit_id,
+         d.agreement_id,
+         d.original_amount,
+         d.received_date,
+         a.agreement_number,
+         COALESCE(
+           (
+             SELECT SUM(dt.amount)
+             FROM ${TABLE_NAMES.DEPOSIT_TRANSACTIONS} dt
+             WHERE dt.deposit_id = d.id AND dt.transaction_type = 'refund'
+           ),
+           0
+         ) AS total_refunded
+       FROM ${TABLE_NAMES.DEPOSITS} d
+       INNER JOIN ${TABLE_NAMES.AGREEMENTS} a ON a.id = d.agreement_id
+       WHERE a.tenant_id = ?
+       ORDER BY datetime(d.created_at) DESC;`,
+      [validId]
+    ),
   ]);
 
   const activeAssignment =
     assignmentHistory.find((item) => item.rawStatus === 'active') || null;
   const latestAssignment = activeAssignment || assignmentHistory[0] || null;
+  const mappedAgreements = agreementRows.map((row) => {
+    const statusInfo = computeAgreementStatus({
+      status: row.status,
+      endDate: row.end_date,
+    });
+    return {
+      id: row.id,
+      agreementNumber: row.agreement_number || '',
+      tenantAssignmentId: row.tenant_assignment_id || '',
+      propertyId: row.property_id,
+      propertyName: row.property_name || '',
+      flatId: row.flat_id,
+      flatNumber: row.flat_number || '',
+      startDate: row.start_date,
+      endDate: row.end_date,
+      monthlyRent: Number(row.monthly_rent) || 0,
+      securityDeposit: Number(row.security_deposit) || 0,
+      renewalDate: row.renewal_date || '',
+      documentUri: row.document_uri || '',
+      documentName: row.document_name || '',
+      status: statusInfo.status,
+    };
+  });
   const latestAgreement =
-    agreementRows[0]
-      ? {
-          id: agreementRows[0].id,
-          agreementNumber: agreementRows[0].agreement_number || '',
-          startDate: agreementRows[0].start_date,
-          endDate: agreementRows[0].end_date,
-          monthlyRent: Number(agreementRows[0].monthly_rent) || 0,
-          securityDeposit: Number(agreementRows[0].security_deposit) || 0,
-          status: agreementRows[0].status || 'Active',
-        }
-      : null;
+    mappedAgreements.find((a) => a.status === 'Active' || a.status === 'Expiring Soon') ||
+    mappedAgreements[0] ||
+    null;
+
+  const latestDepositRow = depositRows[0] || null;
+  let depositSummary = null;
+  if (latestDepositRow) {
+    const originalDeposit = Number(latestDepositRow.original_amount) || 0;
+    const refundedAmount = Number(latestDepositRow.total_refunded) || 0;
+    const remainingBalance = Math.max(0, originalDeposit - refundedAmount);
+    const statusLabel =
+      remainingBalance === 0
+        ? 'Refunded'
+        : refundedAmount > 0
+        ? 'Partially Refunded'
+        : 'Held';
+    depositSummary = {
+      depositId: latestDepositRow.deposit_id,
+      agreementId: latestDepositRow.agreement_id,
+      agreementNumber: latestDepositRow.agreement_number || '',
+      originalDeposit,
+      refundedAmount,
+      remainingBalance,
+      receivedDate: latestDepositRow.received_date || '',
+      statusLabel,
+      badgeStatus:
+        statusLabel === 'Refunded'
+          ? 'Completed'
+          : statusLabel === 'Partially Refunded'
+          ? 'Partially Paid'
+          : 'Paid',
+    };
+  }
 
   const paymentHistory = paymentRows.map((p) => ({
     id: p.tx_id || p.id,
@@ -632,9 +699,11 @@ export async function getTenantRentalDetails(tenantId) {
     latestAssignment,
     assignmentHistory,
     agreement: latestAgreement,
-    agreements: agreementRows,
+    agreements: mappedAgreements,
+    depositSummary,
     paymentHistory,
     depositAmount:
+      depositSummary?.remainingBalance ??
       activeAssignment?.securityDeposit ??
       latestAssignment?.securityDeposit ??
       latestAgreement?.securityDeposit ??

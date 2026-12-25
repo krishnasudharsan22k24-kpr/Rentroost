@@ -44,3 +44,31 @@ export {
   mapAssignmentRow,
   updateTenantAssignment,
 } from './tenantAssignmentRepository';
+export {
+  computeAgreementStatus,
+  createAgreement,
+  generateNextAgreementNumber,
+  getAgreementById,
+  getAgreementStatistics,
+  getAgreementsByPropertyId,
+  getAgreementsByTenantId,
+  getAllAgreements,
+  mapAgreementRow,
+  renewAgreement,
+  searchAgreements,
+  terminateAgreement,
+  updateAgreement,
+} from './agreementRepository';
+export {
+  createDeposit,
+  getAgreementsWithoutDeposit,
+  getAllDeposits,
+  getDepositBalance,
+  getDepositByAgreementId,
+  getDepositById,
+  getDepositRefundHistory,
+  getDepositStatistics,
+  mapDepositRow,
+  mapDepositTransactionRow,
+  recordDepositRefund,
+} from './depositRepository';
