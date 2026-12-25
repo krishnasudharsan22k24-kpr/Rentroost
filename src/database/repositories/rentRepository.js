@@ -8,7 +8,14 @@ import {
 } from '../databaseOperations';
 import { TABLE_NAMES } from '../schema';
 import { formatBillingMonthLabel, getBillingMonthKey, getLastSixMonths } from '../../utils/formatters';
+import { computeRentStatus, getTodayISODate } from '../../utils/rentStatus';
 import { isValidBillingMonth, isValidISODate } from '../../utils/validators';
+import {
+  cancelRentRecordNotifications,
+  reconcileRentReminders,
+} from '../../services/notificationService';
+
+export { computeRentStatus, getTodayISODate };
 
 const DEFAULT_RENT_DUE_DAY = 5;
 const RENT_DUE_DAY_SETTING_KEY = 'rent_due_day';
@@ -30,10 +37,6 @@ function escapeLikePattern(value = '') {
   return String(value).replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
 }
 
-export function getTodayISODate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 export function getDaysInMonth(year, month) {
   return new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
 }
@@ -51,74 +54,6 @@ export function parseDueDayValue(value, fallback = DEFAULT_RENT_DUE_DAY) {
     return fallback;
   }
   return digits;
-}
-
-/**
- * Computes live rent payment status and outstanding balance using expected rent,
- * cumulative payments received, and calendar due date. Paid records are never marked overdue.
- */
-export function computeRentStatus(
-  { expectedAmount = 0, paidAmount = 0, dueDate = '' } = {},
-  referenceDateStr = getTodayISODate()
-) {
-  const expected = Math.max(0, roundCurrency(expectedAmount));
-  const paid = Math.max(0, roundCurrency(paidAmount));
-  const outstanding = Math.max(0, roundCurrency(expected - paid));
-  const hasPartialPayment = paid > 0 && outstanding > 0;
-
-  if (outstanding <= 0) {
-    return {
-      status: 'Paid',
-      dbStatus: 'paid',
-      badgeLabel: 'PAID',
-      badgeStatus: 'Paid',
-      code: 'PAID',
-      outstandingBalance: 0,
-      isOverdue: false,
-      hasPartialPayment: false,
-    };
-  }
-
-  const dueStr = String(dueDate || '').trim();
-  const refStr = String(referenceDateStr || getTodayISODate()).trim();
-  const isOverdue = isValidISODate(dueStr) && isValidISODate(refStr) && refStr > dueStr;
-
-  if (isOverdue) {
-    return {
-      status: 'Overdue',
-      dbStatus: 'overdue',
-      badgeLabel: 'OVERDUE',
-      badgeStatus: 'Overdue',
-      code: 'OVERDUE',
-      outstandingBalance: outstanding,
-      isOverdue: true,
-      hasPartialPayment,
-    };
-  }
-
-  if (hasPartialPayment) {
-    return {
-      status: 'Partial',
-      dbStatus: 'partially paid',
-      badgeLabel: 'PARTIAL',
-      badgeStatus: 'Partial',
-      code: 'PARTIAL',
-      outstandingBalance: outstanding,
-      isOverdue: false,
-      hasPartialPayment: true,
-    };
-  }
-
-  return {
-    status: 'Unpaid',
-    dbStatus: 'pending',
-    badgeLabel: 'UNPAID',
-    badgeStatus: 'Unpaid',
-    code: 'UNPAID',
-    outstandingBalance: outstanding,
-    isOverdue: false,
-    hasPartialPayment: false,
-  };
 }
 
 const RENT_RECORD_SELECT = `
@@ -296,6 +231,8 @@ export async function generateMonthlyRent({
   dueDay,
   dueDate,
   referenceDate = getTodayISODate(),
+  referenceNow,
+  skipNotificationSync = false,
 } = {}) {
   let targetMonth = Number(month);
   let targetYear = Number(year);
@@ -455,6 +392,19 @@ export async function generateMonthlyRent({
     if (rec) createdRecords.push(rec);
   }
 
+  if (!skipNotificationSync && createdIds.length > 0) {
+    try {
+      for (const rentId of createdIds) {
+        await reconcileRentReminders({
+          rentRecordId: rentId,
+          referenceNow,
+        });
+      }
+    } catch {
+      // Never fail rent generation if local notification scheduling is unavailable
+    }
+  }
+
   return {
     billingMonth: normalizedBillingMonth,
     monthLabel: formatBillingMonthLabel(normalizedBillingMonth),
@@ -466,6 +416,74 @@ export async function generateMonthlyRent({
     records: createdRecords,
     skipped,
   };
+}
+
+/**
+ * Updates a monthly rent obligation's due date transactionally and reschedules reminders.
+ */
+export async function updateRentDueDate(rentRecordId, newDueDate, options = {}) {
+  const id = assertValidId(rentRecordId, 'rent record ID');
+  const trimmedDate = String(newDueDate || '').trim();
+  if (!isValidISODate(trimmedDate)) {
+    throw new Error('Due date must be in YYYY-MM-DD format.');
+  }
+
+  const refDate = isValidISODate(options.referenceDate)
+    ? options.referenceDate
+    : getTodayISODate();
+  const nowIso = new Date().toISOString();
+
+  await runTransaction(async (txn) => {
+    const row = await queryFirst(
+      `SELECT pay.id, pay.rent_due, pay.paid_amount,
+              COALESCE((
+                SELECT SUM(pt.amount)
+                FROM ${TABLE_NAMES.PAYMENT_TRANSACTIONS} pt
+                WHERE pt.payment_id = pay.id
+              ), 0) AS tx_paid_total
+       FROM ${TABLE_NAMES.PAYMENTS} pay
+       WHERE pay.id = ?
+       LIMIT 1;`,
+      [id],
+      txn
+    );
+
+    if (!row) {
+      throw new Error('Monthly rent record not found.');
+    }
+
+    const txTotal = roundCurrency(row.tx_paid_total);
+    const paid = txTotal > 0 ? txTotal : roundCurrency(row.paid_amount);
+    const computed = computeRentStatus(
+      { expectedAmount: row.rent_due, paidAmount: paid, dueDate: trimmedDate },
+      refDate
+    );
+
+    await runStatement(
+      `UPDATE ${TABLE_NAMES.PAYMENTS}
+       SET due_date = ?,
+           status = ?,
+           updated_at = ?
+       WHERE id = ?;`,
+      [trimmedDate, computed.dbStatus, nowIso, id],
+      txn
+    );
+  });
+
+  if (!options.skipNotificationSync) {
+    try {
+      await cancelRentRecordNotifications(id);
+      await reconcileRentReminders({
+        rentRecordId: id,
+        referenceNow: options.referenceNow,
+        triggerTodayImmediate: options.triggerTodayImmediate,
+      });
+    } catch {
+      // Non-fatal if notification service cannot schedule
+    }
+  }
+
+  return getRentRecordById(id, refDate);
 }
 
 /**

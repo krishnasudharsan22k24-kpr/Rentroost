@@ -43,6 +43,8 @@ export const STACK_ROUTES = {
   ADD_EXPENSE: 'AddExpense',
   EXPENSE_DETAILS: 'ExpenseDetails',
   SETTINGS: 'Settings',
+  NOTIFICATION_SETTINGS: 'NotificationSettings',
+  NOTIFICATION_HISTORY: 'NotificationHistory',
   LANDLORD_PROFILE: 'LandlordProfile',
   EDIT_PROFILE: 'EditProfile',
 };

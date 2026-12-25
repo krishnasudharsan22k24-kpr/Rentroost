@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { CustomButton, ErrorBoundary, LoadingIndicator } from './components';
 import { APP_DISPLAY_NAME } from './constants/appConfig';
 import { initializeDatabase } from './database';
-import AppNavigator from './navigation/AppNavigator';
+import AppNavigator, { navigateFromNotification } from './navigation/AppNavigator';
+import {
+  configureNotificationRuntime,
+  reconcileRentReminders,
+  requestNotificationPermissions,
+  syncNotificationInteraction,
+} from './services/notificationService';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from './styles/theme';
+
+configureNotificationRuntime();
 
 /**
  * Root application component initializing rentroost.db before mounting navigation.
@@ -34,6 +43,74 @@ export default function App() {
   useEffect(() => {
     startDatabase();
   }, [startDatabase]);
+
+  useEffect(() => {
+    if (dbState.status !== 'ready') {
+      return undefined;
+    }
+
+    let active = true;
+
+    const bootstrapNotifications = async () => {
+      try {
+        await requestNotificationPermissions();
+        if (!active) return;
+
+        await reconcileRentReminders();
+        if (!active) return;
+
+        if (typeof Notifications?.getLastNotificationResponseAsync === 'function') {
+          const lastResponse = await Notifications.getLastNotificationResponseAsync();
+          const data = lastResponse?.notification?.request?.content?.data;
+          if (active && lastResponse && data) {
+            await syncNotificationInteraction(lastResponse, { markRead: true });
+            navigateFromNotification(data);
+            if (typeof Notifications.clearLastNotificationResponseAsync === 'function') {
+              await Notifications.clearLastNotificationResponseAsync();
+            }
+          }
+        }
+      } catch {
+        // Keep app running cleanly if local notifications are restricted on device
+      }
+    };
+
+    bootstrapNotifications();
+
+    const receivedSub =
+      typeof Notifications?.addNotificationReceivedListener === 'function'
+        ? Notifications.addNotificationReceivedListener((notification) => {
+            syncNotificationInteraction(notification, { markRead: false }).catch(() => {});
+          })
+        : null;
+
+    const responseSub =
+      typeof Notifications?.addNotificationResponseReceivedListener === 'function'
+        ? Notifications.addNotificationResponseReceivedListener((response) => {
+            const data = response?.notification?.request?.content?.data;
+            syncNotificationInteraction(response, { markRead: true }).catch(() => {});
+            if (data) {
+              navigateFromNotification(data);
+            }
+          })
+        : null;
+
+    const appStateSub =
+      typeof AppState?.addEventListener === 'function'
+        ? AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'active') {
+              reconcileRentReminders().catch(() => {});
+            }
+          })
+        : null;
+
+    return () => {
+      active = false;
+      receivedSub?.remove?.();
+      responseSub?.remove?.();
+      appStateSub?.remove?.();
+    };
+  }, [dbState.status]);
 
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>

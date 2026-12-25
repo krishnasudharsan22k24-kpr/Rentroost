@@ -2,7 +2,7 @@ import { executeInTransaction, getDatabase } from './database';
 import { ALL_TABLES } from './schema';
 
 const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-const TABLES_WITHOUT_CREATED_AT = new Set(['settings']);
+const TABLES_WITHOUT_CREATED_AT = new Set(['settings', 'notification_settings']);
 const TABLES_WITHOUT_UPDATED_AT = new Set([
   'payment_transactions',
   'deposit_transactions',

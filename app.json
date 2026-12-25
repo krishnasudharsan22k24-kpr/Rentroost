@@ -17,6 +17,9 @@
     "android": {
       "package": "com.rentroost.app",
       "versionCode": 1,
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -30,7 +33,15 @@
     "plugins": [
       "expo-sqlite",
       "expo-sharing",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#142B4A",
+          "defaultChannel": "rent_reminders"
+        }
+      ]
     ],
     "extra": {
       "eas": {

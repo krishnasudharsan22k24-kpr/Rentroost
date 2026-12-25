@@ -20,6 +20,15 @@ const STATUS_MAP = {
   'expiring soon': { label: 'Expiring Soon', variant: 'warning' },
   expiring_soon: { label: 'Expiring Soon', variant: 'warning' },
   terminated: { label: 'Terminated', variant: 'neutral' },
+  upcoming: { label: 'Upcoming', variant: 'primary' },
+  'due date': { label: 'Due Date', variant: 'warning' },
+  due_date: { label: 'Due Date', variant: 'warning' },
+  'partial payment': { label: 'Partial Payment', variant: 'emerald' },
+  partial_payment: { label: 'Partial Payment', variant: 'emerald' },
+  scheduled: { label: 'Scheduled', variant: 'primary' },
+  sent: { label: 'Sent', variant: 'success' },
+  in_app_only: { label: 'In-App Alert', variant: 'neutral' },
+  cancelled: { label: 'Cancelled', variant: 'neutral' },
 };
 
 /**

@@ -85,6 +85,7 @@ export {
   mapRentRecordRow,
   resolveDueDateForMonth,
   setDefaultRentDueDay,
+  updateRentDueDate,
 } from './rentRepository';
 export {
   generateNextReceiptNumber,
@@ -104,3 +105,21 @@ export {
   getReceiptsByRentRecordId,
   mapReceiptRow,
 } from './receiptRepository';
+export {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  VALID_OVERDUE_FREQUENCIES,
+  VALID_REMINDER_DAYS,
+  clearNotificationHistory,
+  getNotificationById,
+  getNotificationHistory,
+  getNotificationSettings,
+  getScheduledNotificationsByRentRecordId,
+  getUnreadNotificationCount,
+  mapNotificationHistoryRow,
+  markAllNotificationsAsRead,
+  markNotificationAsRead,
+  markNotificationHistorySent,
+  markScheduledHistoryCancelled,
+  updateNotificationSettings,
+  upsertNotificationHistory,
+} from './notificationRepository';

@@ -21,6 +21,8 @@ import FlatSelectionScreen from '../screens/FlatSelectionScreen';
 import LandlordProfileScreen from '../screens/LandlordProfileScreen';
 import MaintenanceDetailsScreen from '../screens/MaintenanceDetailsScreen';
 import MaintenanceScreen from '../screens/MaintenanceScreen';
+import NotificationHistoryScreen from '../screens/NotificationHistoryScreen';
+import NotificationSettingsScreen from '../screens/NotificationSettingsScreen';
 import PaymentDetailsScreen from '../screens/PaymentDetailsScreen';
 import PaymentHistoryScreen from '../screens/PaymentHistoryScreen';
 import PaymentSuccessScreen from '../screens/PaymentSuccessScreen';
@@ -140,6 +142,14 @@ export default function RootStackNavigator() {
         component={ExpenseDetailsScreen}
       />
       <Stack.Screen name={STACK_ROUTES.SETTINGS} component={SettingsScreen} />
+      <Stack.Screen
+        name={STACK_ROUTES.NOTIFICATION_SETTINGS}
+        component={NotificationSettingsScreen}
+      />
+      <Stack.Screen
+        name={STACK_ROUTES.NOTIFICATION_HISTORY}
+        component={NotificationHistoryScreen}
+      />
       <Stack.Screen
         name={STACK_ROUTES.LANDLORD_PROFILE}
         component={LandlordProfileScreen}

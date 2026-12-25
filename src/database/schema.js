@@ -4,7 +4,7 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 5;
+export const LATEST_SCHEMA_VERSION = 6;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
@@ -17,6 +17,8 @@ export const TABLE_NAMES = {
   PAYMENTS: 'payments',
   PAYMENT_TRANSACTIONS: 'payment_transactions',
   RECEIPTS: 'receipts',
+  NOTIFICATION_SETTINGS: 'notification_settings',
+  NOTIFICATION_HISTORY: 'notification_history',
   MAINTENANCE: 'maintenance',
   EXPENSES: 'expenses',
   SETTINGS: 'settings',
@@ -369,6 +371,58 @@ export const MIGRATIONS = [
         ON receipts(billing_month);`,
       `CREATE INDEX IF NOT EXISTS idx_receipts_generation_status
         ON receipts(generation_status);`,
+    ],
+  },
+  {
+    version: 6,
+    name: 'add_notification_settings_and_history_tables',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS notification_settings (
+        id TEXT PRIMARY KEY NOT NULL,
+        notifications_enabled INTEGER NOT NULL DEFAULT 1 CHECK(notifications_enabled IN (0, 1)),
+        upcoming_reminder_enabled INTEGER NOT NULL DEFAULT 1 CHECK(upcoming_reminder_enabled IN (0, 1)),
+        due_date_reminder_enabled INTEGER NOT NULL DEFAULT 1 CHECK(due_date_reminder_enabled IN (0, 1)),
+        overdue_reminder_enabled INTEGER NOT NULL DEFAULT 1 CHECK(overdue_reminder_enabled IN (0, 1)),
+        partial_payment_notification_enabled INTEGER NOT NULL DEFAULT 1 CHECK(partial_payment_notification_enabled IN (0, 1)),
+        reminder_days_before INTEGER NOT NULL DEFAULT 3 CHECK(reminder_days_before IN (1, 3, 5, 7)),
+        overdue_frequency TEXT NOT NULL DEFAULT 'every_3_days' CHECK(lower(overdue_frequency) IN ('every_day', 'every_3_days', 'every_7_days', 'disabled')),
+        reminder_time TEXT NOT NULL DEFAULT '09:00',
+        sound_enabled INTEGER NOT NULL DEFAULT 1 CHECK(sound_enabled IN (0, 1)),
+        updated_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS notification_history (
+        id TEXT PRIMARY KEY NOT NULL,
+        dedupe_key TEXT UNIQUE,
+        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+        message TEXT NOT NULL CHECK(length(trim(message)) > 0),
+        notification_type TEXT NOT NULL CHECK(lower(notification_type) IN ('upcoming', 'due_date', 'overdue', 'partial_payment')),
+        tenant_id TEXT,
+        rent_record_id TEXT,
+        tenant_name TEXT,
+        property_name TEXT,
+        flat_number TEXT,
+        scheduled_notification_id TEXT,
+        scheduled_at TEXT,
+        sent_at TEXT,
+        status TEXT NOT NULL DEFAULT 'scheduled' CHECK(lower(status) IN ('scheduled', 'sent', 'cancelled', 'in_app_only')),
+        read_status INTEGER NOT NULL DEFAULT 0 CHECK(read_status IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE SET NULL ON UPDATE CASCADE,
+        FOREIGN KEY (rent_record_id) REFERENCES payments(id) ON DELETE SET NULL ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_type
+        ON notification_history(notification_type);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_tenant
+        ON notification_history(tenant_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_rent_record
+        ON notification_history(rent_record_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_scheduled_id
+        ON notification_history(scheduled_notification_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_status
+        ON notification_history(status);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_read
+        ON notification_history(read_status);`,
     ],
   },
 ];

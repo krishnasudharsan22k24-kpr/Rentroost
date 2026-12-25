@@ -22,6 +22,10 @@ import {
   generateAndStoreReceiptPdf,
   getReceiptByTransactionId,
 } from './receiptRepository';
+import {
+  cancelRentRecordNotifications,
+  notifyPartialPayment,
+} from '../../services/notificationService';
 
 function roundCurrency(value = 0) {
   const n = Number(value);
@@ -388,6 +392,22 @@ export async function recordRentPayment(input = {}) {
     getPaymentTransactionById(txId, refDate),
     getRentRecordById(rentRecordId, refDate),
   ]);
+
+  if (!input.skipNotificationSync) {
+    try {
+      if (rentRecord && rentRecord.outstandingBalance > 0) {
+        await notifyPartialPayment({
+          rentRecord,
+          transaction,
+          referenceNow: input.referenceNow,
+        });
+      } else {
+        await cancelRentRecordNotifications(rentRecordId);
+      }
+    } catch {
+      // Preserve saved payment and receipt even if OS notification dispatch fails
+    }
+  }
 
   return {
     transaction,

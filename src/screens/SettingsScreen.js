@@ -14,8 +14,14 @@ import {
   APP_VERSION,
   CURRENCY,
 } from '../constants/appConfig';
-import { getDefaultRentDueDay, setDefaultRentDueDay } from '../database';
+import {
+  getDefaultRentDueDay,
+  getNotificationSettings,
+  setDefaultRentDueDay,
+  updateNotificationSettings,
+} from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
+import { reconcileRentReminders } from '../services/notificationService';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 
 const DUE_DAY_OPTIONS = ['1st', '5th', '7th', '10th'];
@@ -32,11 +38,17 @@ export default function SettingsScreen({ navigation }) {
 
   useEffect(() => {
     let active = true;
-    getDefaultRentDueDay()
-      .then((day) => {
+    Promise.all([
+      getDefaultRentDueDay(),
+      getNotificationSettings().catch(() => null),
+    ])
+      .then(([day, notifSettings]) => {
         if (!active) return;
         const matched = DUE_DAY_OPTIONS.find((opt) => parseInt(opt, 10) === day);
         if (matched) setDueDay(matched);
+        if (notifSettings) {
+          setRentRemindersEnabled(Boolean(notifSettings.notificationsEnabled));
+        }
       })
       .catch(() => {});
     return () => {
@@ -47,6 +59,13 @@ export default function SettingsScreen({ navigation }) {
   const handleSelectDueDay = (opt) => {
     setDueDay(opt);
     setDefaultRentDueDay(opt).catch(() => {});
+  };
+
+  const handleToggleRentReminders = (value) => {
+    setRentRemindersEnabled(value);
+    updateNotificationSettings({ notificationsEnabled: value })
+      .then(() => reconcileRentReminders())
+      .catch(() => {});
   };
 
   const handleBack = () => {
@@ -132,7 +151,7 @@ export default function SettingsScreen({ navigation }) {
             </View>
             <Switch
               value={rentRemindersEnabled}
-              onValueChange={setRentRemindersEnabled}
+              onValueChange={handleToggleRentReminders}
               trackColor={{ false: COLORS.border, true: COLORS.secondaryEmeraldSoft }}
               thumbColor={
                 rentRemindersEnabled ? COLORS.secondaryEmerald : COLORS.mutedText
@@ -140,6 +159,48 @@ export default function SettingsScreen({ navigation }) {
               accessibilityLabel="Toggle Rent Due Reminders"
             />
           </View>
+
+          <View style={styles.divider} />
+
+          <TouchableOpacity
+            style={styles.moduleRow}
+            onPress={() => goTo(STACK_ROUTES.NOTIFICATION_SETTINGS)}
+            activeOpacity={0.78}
+            accessibilityRole="button"
+            accessibilityLabel="Open Notification Settings"
+          >
+            <View style={styles.smallIconBox}>
+              <Ionicons name="options-outline" size={18} color={COLORS.primaryNavy} />
+            </View>
+            <View style={styles.linkBody}>
+              <Text style={styles.linkTitle}>Reminder Schedule &amp; Alerts</Text>
+              <Text style={styles.linkSubtitle}>
+                Upcoming days, overdue frequency, sound &amp; permissions
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.secondaryText} />
+          </TouchableOpacity>
+
+          <View style={styles.divider} />
+
+          <TouchableOpacity
+            style={styles.moduleRow}
+            onPress={() => goTo(STACK_ROUTES.NOTIFICATION_HISTORY)}
+            activeOpacity={0.78}
+            accessibilityRole="button"
+            accessibilityLabel="Open Notification History"
+          >
+            <View style={styles.smallIconBox}>
+              <Ionicons name="notifications-outline" size={18} color={COLORS.primaryNavy} />
+            </View>
+            <View style={styles.linkBody}>
+              <Text style={styles.linkTitle}>Notification History</Text>
+              <Text style={styles.linkSubtitle}>
+                Sent, scheduled &amp; unread rent reminders
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.secondaryText} />
+          </TouchableOpacity>
 
           <View style={styles.divider} />
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import {
   CustomButton,
+  CustomInput,
   EmptyState,
   Header,
   LoadingIndicator,
@@ -22,11 +24,13 @@ import {
   getPaymentTransactionById,
   getReceiptByTransactionId,
   getRentRecordById,
+  updateRentDueDate,
 } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COLORS, COMPONENT_STYLES, RADIUS, SHADOWS, SPACING, TYPOGRAPHY } from '../styles/theme';
 import { formatINR, formatShortDate } from '../utils/formatters';
 import { openReceiptPdf, shareReceiptPdf } from '../utils/receiptPdf';
+import { isValidISODate } from '../utils/validators';
 
 const DEFAULT_PREVIEW_PAYMENT = {
   id: 'ui-preview-payment',
@@ -92,6 +96,10 @@ export default function PaymentDetailsScreen({ navigation, route, payment: propP
   const [linkedReceipt, setLinkedReceipt] = useState(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [receiptActionError, setReceiptActionError] = useState('');
+  const [dueModalVisible, setDueModalVisible] = useState(false);
+  const [dueDateInput, setDueDateInput] = useState('');
+  const [dueDateError, setDueDateError] = useState('');
+  const [savingDueDate, setSavingDueDate] = useState(false);
 
   const hasLoadedRef = useRef(false);
 
@@ -277,6 +285,34 @@ export default function PaymentDetailsScreen({ navigation, route, payment: propP
         );
   const canRecordMore = !isPrototypePreview && outstandingVal > 0 && Boolean(displayRecord.id);
 
+  const openEditDueModal = () => {
+    setDueDateInput(displayRecord.dueDate || '');
+    setDueDateError('');
+    setDueModalVisible(true);
+  };
+
+  const handleSaveDueDate = async () => {
+    const trimmed = String(dueDateInput || '').trim();
+    if (!isValidISODate(trimmed)) {
+      setDueDateError('Enter due date in YYYY-MM-DD format (e.g., 2027-01-10).');
+      return;
+    }
+    setSavingDueDate(true);
+    setDueDateError('');
+    try {
+      const updated = await updateRentDueDate(displayRecord.id, trimmed);
+      setRentRecord(updated);
+      setDueModalVisible(false);
+      setFeedbackMessage(
+        `Due date updated to ${formatShortDate(trimmed)} and rent reminders rescheduled.`
+      );
+    } catch (error) {
+      setDueDateError(error?.message || 'Unable to update due date.');
+    } finally {
+      setSavingDueDate(false);
+    }
+  };
+
   return (
     <View style={styles.screen}>
       <Header
@@ -385,9 +421,21 @@ export default function PaymentDetailsScreen({ navigation, route, payment: propP
           <View style={styles.divider} />
           <View style={styles.row}>
             <Text style={styles.label}>Due Date</Text>
-            <Text style={styles.value}>
-              {displayRecord.dueDate ? formatShortDate(displayRecord.dueDate) : '—'}
-            </Text>
+            <View style={styles.dueDateValueWrap}>
+              <Text style={styles.value}>
+                {displayRecord.dueDate ? formatShortDate(displayRecord.dueDate) : '—'}
+              </Text>
+              {!isPrototypePreview && displayRecord.id && outstandingVal > 0 ? (
+                <TouchableOpacity
+                  onPress={openEditDueModal}
+                  style={styles.changeDueBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Change rent due date"
+                >
+                  <Text style={styles.changeDueText}>Edit</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
           <View style={styles.divider} />
           <View style={styles.row}>
@@ -617,6 +665,50 @@ export default function PaymentDetailsScreen({ navigation, route, payment: propP
           )}
         </View>
       </ScrollView>
+
+      <Modal
+        visible={dueModalVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => !savingDueDate && setDueModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Update Rent Due Date</Text>
+            <Text style={styles.modalSubtitle}>
+              Updating the due date automatically cancels old reminders and schedules updated local alerts.
+            </Text>
+            <CustomInput
+              label="Due Date (YYYY-MM-DD)"
+              value={dueDateInput}
+              onChangeText={(text) => {
+                setDueDateInput(text);
+                setDueDateError('');
+              }}
+              placeholder="2027-01-10"
+              error={dueDateError}
+            />
+            <View style={styles.modalActions}>
+              <CustomButton
+                title="Cancel"
+                variant="outlined"
+                disabled={savingDueDate}
+                onPress={() => setDueModalVisible(false)}
+                style={styles.receiptHalfBtn}
+              />
+              <CustomButton
+                title="Save Date"
+                variant="primary"
+                loading={savingDueDate}
+                disabled={savingDueDate}
+                onPress={handleSaveDueDate}
+                style={styles.receiptHalfBtn}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -844,5 +936,47 @@ const styles = StyleSheet.create({
   },
   receiptHalfBtn: {
     flex: 1,
+  },
+  dueDateValueWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.SM,
+  },
+  changeDueBtn: {
+    paddingHorizontal: SPACING.SM,
+    paddingVertical: 2,
+    borderRadius: RADIUS.small,
+    backgroundColor: COLORS.primaryNavySoft,
+  },
+  changeDueText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryNavy,
+    fontWeight: '700',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
+    padding: SPACING.XL,
+  },
+  modalCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADIUS.container,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.XL,
+  },
+  modalTitle: {
+    ...TYPOGRAPHY.sectionHeading,
+    marginBottom: SPACING.XS,
+  },
+  modalSubtitle: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+    marginBottom: SPACING.LG,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: SPACING.MD,
   },
 });

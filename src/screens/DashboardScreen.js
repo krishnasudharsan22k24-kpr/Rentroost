@@ -14,6 +14,7 @@ import {
   getPropertyStatistics,
   getRentStatistics,
   getTenantStatistics,
+  getUnreadNotificationCount,
 } from '../database';
 import { STACK_ROUTES, TAB_ROUTES } from '../navigation/routes';
 import {
@@ -53,6 +54,7 @@ export default function DashboardScreen({ navigation, dashboardData }) {
     collectedRent: 0,
     pendingRent: 0,
     overdueCount: 0,
+    unreadNotifications: 0,
     upcomingPayments: [],
     recentTransactions: [],
     monthlyCollections: [],
@@ -65,10 +67,11 @@ export default function DashboardScreen({ navigation, dashboardData }) {
   const loadPortfolioSummary = useCallback(async () => {
     if (dashboardData) return;
     try {
-      const [propSummary, tenantSummary, rentStats] = await Promise.all([
+      const [propSummary, tenantSummary, rentStats, unreadCount] = await Promise.all([
         getPropertyStatistics(),
         getTenantStatistics(),
         getRentStatistics(),
+        getUnreadNotificationCount().catch(() => 0),
       ]);
       setPortfolioSummary({
         totalProperties: propSummary.totalProperties,
@@ -81,6 +84,7 @@ export default function DashboardScreen({ navigation, dashboardData }) {
         collectedRent: rentStats.monthSummary?.collectedRent || 0,
         pendingRent: rentStats.monthSummary?.outstandingRent || 0,
         overdueCount: rentStats.monthSummary?.overdueCount || 0,
+        unreadNotifications: Number(unreadCount) || 0,
         upcomingPayments: rentStats.upcomingPayments || [],
         recentTransactions: rentStats.recentTransactions || [],
         monthlyCollections: rentStats.monthlyCollections || [],
@@ -175,6 +179,9 @@ export default function DashboardScreen({ navigation, dashboardData }) {
                 size={21}
                 color={COLORS.primaryNavy}
               />
+              {portfolioSummary.unreadNotifications > 0 ? (
+                <View style={styles.bellBadgeDot} />
+              ) : null}
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -227,6 +234,29 @@ export default function DashboardScreen({ navigation, dashboardData }) {
                 ? `${formatINR(stats.pendingRent)} pending collection for ${currentMonthLabel}.`
                 : 'No rent reminders scheduled yet. Configure reminder preferences in Settings once properties and tenants are added.'}
             </Text>
+            <View style={styles.noticeActionsRow}>
+              <TouchableOpacity
+                style={styles.noticeLinkBtn}
+                onPress={() => goTo(STACK_ROUTES.NOTIFICATION_HISTORY)}
+                accessibilityRole="button"
+                accessibilityLabel="Open Notification History"
+              >
+                <Text style={styles.noticeLinkText}>
+                  Notification History
+                  {portfolioSummary.unreadNotifications > 0
+                    ? ` (${portfolioSummary.unreadNotifications})`
+                    : ''}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.noticeLinkBtn}
+                onPress={() => goTo(STACK_ROUTES.NOTIFICATION_SETTINGS)}
+                accessibilityRole="button"
+                accessibilityLabel="Open Reminder Settings"
+              >
+                <Text style={styles.noticeLinkSecondary}>Reminder Settings</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         ) : null}
 
@@ -683,6 +713,36 @@ const styles = StyleSheet.create({
   noticeBody: {
     ...TYPOGRAPHY.caption,
     color: COLORS.secondaryText,
+  },
+  bellBadgeDot: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 8,
+    height: 8,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.secondaryEmerald,
+    borderWidth: 1,
+    borderColor: COLORS.white,
+  },
+  noticeActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.LG,
+    marginTop: SPACING.SM,
+  },
+  noticeLinkBtn: {
+    paddingVertical: 2,
+  },
+  noticeLinkText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryNavy,
+    fontWeight: '700',
+  },
+  noticeLinkSecondary: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryEmerald,
+    fontWeight: '700',
   },
   welcomeBanner: {
     backgroundColor: COLORS.primaryNavy,

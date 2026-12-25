@@ -350,6 +350,16 @@ export default function PaymentsScreen({ navigation, route, payments: propPaymen
           <View style={styles.headerActions}>
             <TouchableOpacity
               style={styles.headerHistoryButton}
+              onPress={() => goTo(STACK_ROUTES.NOTIFICATION_HISTORY)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Notification History"
+            >
+              <Ionicons name="notifications-outline" size={18} color={COLORS.primaryNavy} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.headerHistoryButton}
               onPress={() => goTo(STACK_ROUTES.PAYMENT_HISTORY)}
               activeOpacity={0.8}
               accessibilityRole="button"
