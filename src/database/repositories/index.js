@@ -2,12 +2,36 @@ export {
   createProperty,
   deleteProperty,
   getAllProperties,
+  getPortfolioOverviewAnalytics,
   getPropertyById,
+  getPropertyDetailedWorkspace,
   getPropertyStatistics,
   mapPropertyRow,
   searchProperties,
   updateProperty,
 } from './propertyRepository';
+export {
+  PROPERTY_DOCUMENT_TYPES,
+  addPropertyDocument,
+  deletePropertyDocument,
+  getPropertyDocumentById,
+  getPropertyDocuments,
+  mapPropertyDocumentRow,
+} from './propertyDocumentRepository';
+export {
+  getPropertyActivityTimeline,
+  mapPropertyActivityRow,
+  recordPropertyActivity,
+} from './propertyActivityRepository';
+export {
+  createPropertyExpense,
+  deletePropertyExpense,
+  getExpenseById,
+  getPropertyExpenseSummary,
+  getPropertyExpenses,
+  mapExpenseRow,
+  updatePropertyExpense,
+} from './propertyExpenseRepository';
 export {
   createFlat,
   deleteFlat,
@@ -15,6 +39,7 @@ export {
   getFlatById,
   getFlatStatistics,
   getFlatsByPropertyId,
+  groupFlatsByBlockAndFloor,
   mapFlatRow,
   searchFlats,
   updateFlat,

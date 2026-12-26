@@ -167,7 +167,7 @@ export async function assignTenantToFlat(input = {}, dbOverride = null) {
     }
     if (
       activeFlatAssignment ||
-      String(flat.status || 'vacant').toLowerCase() !== 'vacant'
+      !['vacant', 'reserved'].includes(String(flat.status || 'vacant').toLowerCase())
     ) {
       throw new Error(
         `Flat "${flat.flat_number}" is not vacant and cannot be assigned to another tenant.`
@@ -195,9 +195,10 @@ export async function assignTenantToFlat(input = {}, dbOverride = null) {
       txn
     );
 
+    const nextFlatStatus = tenantStatusLower === 'upcoming' ? 'reserved' : 'occupied';
     await runStatement(
-      `UPDATE ${TABLE_NAMES.FLATS} SET status = 'occupied', updated_at = ? WHERE id = ?;`,
-      [nowIso, flatId],
+      `UPDATE ${TABLE_NAMES.FLATS} SET status = ?, updated_at = ? WHERE id = ?;`,
+      [nextFlatStatus, nowIso, flatId],
       txn
     );
   };

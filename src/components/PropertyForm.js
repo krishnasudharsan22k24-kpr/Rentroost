@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -12,7 +13,15 @@ import { Ionicons } from '@expo/vector-icons';
 import CustomButton from './CustomButton';
 import CustomInput from './CustomInput';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
-import { PROPERTY_TYPES, validatePropertyForm } from '../utils/validators';
+import {
+  PROPERTY_AMENITIES,
+  PROPERTY_TYPES,
+  validatePropertyForm,
+} from '../utils/validators';
+import {
+  PROPERTY_PHOTOS_DIR,
+  pickAndPersistPropertyDocument,
+} from '../utils/propertyDocumentStorage';
 
 const DEFAULT_VALUES = {
   name: '',
@@ -24,6 +33,8 @@ const DEFAULT_VALUES = {
   floors: '',
   totalFlats: '',
   description: '',
+  purchaseDate: '',
+  notes: '',
 };
 
 /**
@@ -56,9 +67,33 @@ export default function PropertyForm({
               ? String(initialValues.totalFlats)
               : '',
           description: initialValues.description ?? '',
+          purchaseDate: initialValues.purchaseDate ?? '',
+          notes: initialValues.notes ?? '',
         }
       : {}),
   }));
+  const [selectedAmenities, setSelectedAmenities] = useState(() =>
+    Array.isArray(initialValues?.amenitiesList)
+      ? initialValues.amenitiesList
+      : String(initialValues?.amenities || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+  );
+  const [galleryUris, setGalleryUris] = useState(() => {
+    const existingGallery = Array.isArray(initialValues?.galleryUris)
+      ? initialValues.galleryUris.filter(Boolean)
+      : [];
+    if (existingGallery.length > 0) return existingGallery;
+    return initialValues?.imageUri ? [initialValues.imageUri] : [];
+  });
+  const [coverImageUri, setCoverImageUri] = useState(
+    () =>
+      initialValues?.imageUri ||
+      (Array.isArray(initialValues?.galleryUris) ? initialValues.galleryUris[0] || '' : '')
+  );
+  const [photoError, setPhotoError] = useState('');
+  const [pickingPhoto, setPickingPhoto] = useState(false);
   const [errors, setErrors] = useState({});
 
   const updateField = (field, value) => {
@@ -72,6 +107,49 @@ export default function PropertyForm({
     }
   };
 
+  const toggleAmenity = (amenity) => {
+    setSelectedAmenities((prev) =>
+      prev.includes(amenity) ? prev.filter((item) => item !== amenity) : [...prev, amenity]
+    );
+  };
+
+  const handleAddPhoto = async (source = 'gallery') => {
+    if (pickingPhoto || loading) return;
+    setPickingPhoto(true);
+    setPhotoError('');
+    try {
+      const res = await pickAndPersistPropertyDocument({
+        source,
+        directory: PROPERTY_PHOTOS_DIR,
+        hint: formValues.name || 'property',
+        imagesOnly: true,
+      });
+      if (res.canceled) {
+        if (res.error) setPhotoError(res.error);
+        return;
+      }
+      const uri = res.asset?.uri;
+      if (uri) {
+        setGalleryUris((prev) => (prev.includes(uri) ? prev : [...prev, uri]));
+        setCoverImageUri((prev) => prev || uri);
+      }
+    } catch (error) {
+      setPhotoError(error?.message || 'Unable to add property photo.');
+    } finally {
+      setPickingPhoto(false);
+    }
+  };
+
+  const handleRemovePhoto = (uriToRemove) => {
+    setGalleryUris((prev) => {
+      const next = prev.filter((item) => item !== uriToRemove);
+      if (coverImageUri === uriToRemove) {
+        setCoverImageUri(next[0] || '');
+      }
+      return next;
+    });
+  };
+
   const handleSubmit = () => {
     if (loading) return;
     const result = validatePropertyForm(formValues);
@@ -81,6 +159,11 @@ export default function PropertyForm({
     }
     setErrors({});
     if (typeof onSubmit === 'function') {
+      const normalizedGallery = galleryUris.filter(Boolean);
+      const resolvedCover =
+        coverImageUri && normalizedGallery.includes(coverImageUri)
+          ? coverImageUri
+          : normalizedGallery[0] || '';
       onSubmit({
         ...formValues,
         name: formValues.name.trim(),
@@ -91,6 +174,11 @@ export default function PropertyForm({
         floors: Number(formValues.floors),
         totalFlats: Number(formValues.totalFlats),
         description: formValues.description.trim(),
+        purchaseDate: formValues.purchaseDate.trim(),
+        notes: formValues.notes.trim(),
+        amenities: selectedAmenities.join(', '),
+        imageUri: resolvedCover,
+        galleryUris: normalizedGallery,
       });
     }
   };
@@ -235,9 +323,127 @@ export default function PropertyForm({
             label="Property Description"
             value={formValues.description}
             onChangeText={(text) => updateField('description', text)}
-            placeholder="Optional notes (parking, water supply, landmarks)"
+            placeholder="Optional overview (landmarks, architecture, water supply)"
             multiline
             numberOfLines={3}
+          />
+
+          <CustomInput
+            label="Purchase Date (Optional)"
+            value={formValues.purchaseDate}
+            onChangeText={(text) => updateField('purchaseDate', text)}
+            placeholder="YYYY-MM-DD (e.g., 2021-04-15)"
+            error={errors.purchaseDate}
+          />
+
+          <View style={styles.typeSection}>
+            <Text style={styles.typeLabel}>Available Amenities</Text>
+            <View style={styles.chipsWrap}>
+              {PROPERTY_AMENITIES.map((amenity) => {
+                const selected = selectedAmenities.includes(amenity);
+                return (
+                  <TouchableOpacity
+                    key={amenity}
+                    style={[styles.chip, selected ? styles.chipSelected : null]}
+                    onPress={() => toggleAmenity(amenity)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        selected ? styles.chipTextSelected : null,
+                      ]}
+                    >
+                      {amenity}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.typeSection}>
+            <Text style={styles.typeLabel}>Property Photos & Gallery</Text>
+            <View style={styles.photoButtonRow}>
+              <CustomButton
+                title={pickingPhoto ? 'Adding...' : 'Choose Photo'}
+                variant="outlined"
+                size="sm"
+                leftIcon={
+                  <Ionicons name="images-outline" size={16} color={COLORS.primaryNavy} />
+                }
+                onPress={() => handleAddPhoto('gallery')}
+                disabled={pickingPhoto || loading}
+                style={styles.halfField}
+              />
+              <CustomButton
+                title="Take Photo"
+                variant="outlined"
+                size="sm"
+                leftIcon={
+                  <Ionicons name="camera-outline" size={16} color={COLORS.primaryNavy} />
+                }
+                onPress={() => handleAddPhoto('camera')}
+                disabled={pickingPhoto || loading}
+                style={styles.halfField}
+              />
+            </View>
+            {photoError ? <Text style={styles.errorText}>{photoError}</Text> : null}
+            {galleryUris.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.galleryScroll}
+              >
+                {galleryUris.map((uri, idx) => {
+                  const isCover = uri === coverImageUri || (!coverImageUri && idx === 0);
+                  return (
+                    <View key={uri} style={styles.galleryItem}>
+                      <Image source={{ uri }} style={styles.galleryImage} resizeMode="cover" />
+                      <View style={styles.galleryActions}>
+                        <TouchableOpacity
+                          onPress={() => setCoverImageUri(uri)}
+                          style={[styles.coverTag, isCover ? styles.coverTagActive : null]}
+                          accessibilityRole="button"
+                        >
+                          <Text
+                            style={[
+                              styles.coverTagText,
+                              isCover ? styles.coverTagTextActive : null,
+                            ]}
+                          >
+                            {isCover ? 'Cover' : 'Set Cover'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => handleRemovePhoto(uri)}
+                          style={styles.removePhotoBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Remove property photo"
+                        >
+                          <Ionicons name="close-circle" size={18} color={COLORS.error} />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            ) : (
+              <Text style={styles.helperNote}>
+                Photos are stored privately on this device. Optional cover photo appears on portfolio cards.
+              </Text>
+            )}
+          </View>
+
+          <CustomInput
+            label="Additional Notes"
+            value={formValues.notes}
+            onChangeText={(text) => updateField('notes', text)}
+            placeholder="Tax assessment ID, caretaker details, or society notes"
+            multiline
+            numberOfLines={2}
             style={styles.lastField}
           />
         </View>
@@ -351,5 +557,61 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
+  },
+  photoButtonRow: {
+    flexDirection: 'row',
+    gap: SPACING.SM,
+    marginBottom: SPACING.SM,
+  },
+  helperNote: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+  },
+  galleryScroll: {
+    marginTop: SPACING.XS,
+  },
+  galleryItem: {
+    marginRight: SPACING.SM,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    overflow: 'hidden',
+    backgroundColor: COLORS.surfaceAlt,
+    width: 112,
+  },
+  galleryImage: {
+    width: 112,
+    height: 76,
+  },
+  galleryActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.XS,
+    paddingVertical: 4,
+  },
+  coverTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  coverTagActive: {
+    backgroundColor: COLORS.secondaryEmerald,
+    borderColor: COLORS.secondaryEmerald,
+  },
+  coverTagText: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 10,
+    color: COLORS.primaryText,
+    fontWeight: '600',
+  },
+  coverTagTextActive: {
+    color: COLORS.white,
+  },
+  removePhotoBtn: {
+    padding: 2,
   },
 });

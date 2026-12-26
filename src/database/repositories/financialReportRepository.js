@@ -225,11 +225,31 @@ export async function getFinancialSummary(options = {}) {
     expParams.push(flatId);
   }
 
+  const standaloneExpConditions = [
+    'date(e.expense_date) >= date(?)',
+    'date(e.expense_date) <= date(?)',
+    `(e.maintenance_id IS NULL OR NOT EXISTS (
+      SELECT 1 FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} me2
+      WHERE me2.maintenance_request_id = e.maintenance_id
+    ))`,
+  ];
+  const standaloneExpParams = [startDate, endDate];
+  if (propertyId) {
+    standaloneExpConditions.push('e.property_id = ?');
+    standaloneExpParams.push(propertyId);
+  }
+  if (flatId) {
+    standaloneExpConditions.push('e.flat_id = ?');
+    standaloneExpParams.push(flatId);
+  }
+
   const [
     rentRows,
     collectedAgg,
     expenseAgg,
     expenseCatRows,
+    standaloneExpenseAgg,
+    standaloneExpenseCatRows,
     allDeposits,
     periodDepositTxRows,
   ] = await Promise.all([
@@ -280,6 +300,25 @@ export async function getFinancialSummary(options = {}) {
        GROUP BY COALESCE(NULLIF(TRIM(m.category), ''), 'General Maintenance')
        ORDER BY total_amount DESC, category ASC;`,
       expParams
+    ),
+    queryFirst(
+      `SELECT
+         COALESCE(SUM(e.amount), 0) AS total_expenses,
+         COUNT(DISTINCT e.id) AS expense_count
+       FROM ${TABLE_NAMES.EXPENSES} e
+       WHERE ${standaloneExpConditions.join(' AND ')};`,
+      standaloneExpParams
+    ),
+    executeQuery(
+      `SELECT
+         COALESCE(NULLIF(TRIM(e.category), ''), 'Other') AS category,
+         COALESCE(SUM(e.amount), 0) AS total_amount,
+         COUNT(DISTINCT e.id) AS expense_count
+       FROM ${TABLE_NAMES.EXPENSES} e
+       WHERE ${standaloneExpConditions.join(' AND ')}
+       GROUP BY COALESCE(NULLIF(TRIM(e.category), ''), 'Other')
+       ORDER BY total_amount DESC, category ASC;`,
+      standaloneExpParams
     ),
     getAllDeposits(),
     executeQuery(
@@ -354,9 +393,31 @@ export async function getFinancialSummary(options = {}) {
 
   const rentCollected = roundCurrency(collectedAgg?.total_collected);
   const rentPaymentsCount = Number(collectedAgg?.payment_count ?? 0) || 0;
-  const maintenanceExpenses = roundCurrency(expenseAgg?.total_expenses);
-  const maintenanceExpenseCount = Number(expenseAgg?.expense_count ?? 0) || 0;
+  const maintenanceExpensesOnly = roundCurrency(expenseAgg?.total_expenses);
+  const standaloneExpensesOnly = roundCurrency(standaloneExpenseAgg?.total_expenses);
+  const maintenanceExpenses = roundCurrency(
+    maintenanceExpensesOnly + standaloneExpensesOnly
+  );
+  const maintenanceExpenseCount =
+    (Number(expenseAgg?.expense_count ?? 0) || 0) +
+    (Number(standaloneExpenseAgg?.expense_count ?? 0) || 0);
   const netRentalIncome = roundCurrency(rentCollected - maintenanceExpenses);
+
+  const mergedCategoryMap = new Map();
+  for (const c of [...expenseCatRows, ...standaloneExpenseCatRows]) {
+    const key = c.category || 'Other';
+    const prev = mergedCategoryMap.get(key) || {
+      category: key,
+      totalAmount: 0,
+      expenseCount: 0,
+    };
+    prev.totalAmount = roundCurrency(prev.totalAmount + roundCurrency(c.total_amount));
+    prev.expenseCount += Number(c.expense_count ?? 0) || 0;
+    mergedCategoryMap.set(key, prev);
+  }
+  const mergedExpenseCategories = Array.from(mergedCategoryMap.values()).sort(
+    (a, b) => b.totalAmount - a.totalAmount || a.category.localeCompare(b.category)
+  );
 
   const scopedDeposits = allDeposits.filter((dep) => {
     if (propertyId && dep.propertyId !== propertyId) return false;
@@ -404,6 +465,9 @@ export async function getFinancialSummary(options = {}) {
     rentCollected,
     outstandingRent,
     maintenanceExpenses,
+    totalExpenses: maintenanceExpenses,
+    maintenanceExpensesOnly,
+    standaloneExpenses: standaloneExpensesOnly,
     netRentalIncome,
     rentPaymentsCount,
     rentRecordsCount: mappedRentRecords.length,
@@ -412,11 +476,7 @@ export async function getFinancialSummary(options = {}) {
     unpaidCount,
     overdueCount,
     maintenanceExpenseCount,
-    expenseCategories: expenseCatRows.map((c) => ({
-      category: c.category || 'General Maintenance',
-      totalAmount: roundCurrency(c.total_amount),
-      expenseCount: Number(c.expense_count ?? 0) || 0,
-    })),
+    expenseCategories: mergedExpenseCategories,
     securityDeposits: {
       ...depositsSummary,
       collectedInPeriod: depositsCollectedInPeriod,
@@ -462,13 +522,20 @@ export async function getMonthlyTrendAnalytics({
   const flatClausePay = flatId ? 'AND pay.flat_id = ?' : '';
   const propClauseExp = propertyId ? 'AND me.property_id = ?' : '';
   const flatClauseExp = flatId ? 'AND me.flat_id = ?' : '';
+  const propClauseStdExp = propertyId ? 'AND e.property_id = ?' : '';
+  const flatClauseStdExp = flatId ? 'AND e.flat_id = ?' : '';
   const scopeParams = [
     ...(propertyId ? [propertyId] : []),
     ...(flatId ? [flatId] : []),
   ];
 
-  const [rentMonthlyRows, collectedMonthlyRows, expenseMonthlyRows, depositMonthlyRows] =
-    await Promise.all([
+  const [
+    rentMonthlyRows,
+    collectedMonthlyRows,
+    expenseMonthlyRows,
+    standaloneExpenseMonthlyRows,
+    depositMonthlyRows,
+  ] = await Promise.all([
       executeQuery(
         `SELECT
            substr(pay.due_date, 1, 7) AS ym,
@@ -525,6 +592,22 @@ export async function getMonthlyTrendAnalytics({
       ),
       executeQuery(
         `SELECT
+           substr(e.expense_date, 1, 7) AS ym,
+           COALESCE(SUM(e.amount), 0) AS expense_total
+         FROM ${TABLE_NAMES.EXPENSES} e
+         WHERE (e.maintenance_id IS NULL OR NOT EXISTS (
+             SELECT 1 FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} me2
+             WHERE me2.maintenance_request_id = e.maintenance_id
+           ))
+           AND date(e.expense_date) >= date(?)
+           AND date(e.expense_date) <= date(?)
+           ${propClauseStdExp}
+           ${flatClauseStdExp}
+         GROUP BY substr(e.expense_date, 1, 7);`,
+        [effectiveStart, effectiveEnd, ...scopeParams]
+      ),
+      executeQuery(
+        `SELECT
            substr(dt.transaction_date, 1, 7) AS ym,
            COALESCE(SUM(dt.amount), 0) AS deposit_received
          FROM ${TABLE_NAMES.DEPOSIT_TRANSACTIONS} dt
@@ -543,18 +626,22 @@ export async function getMonthlyTrendAnalytics({
   const rentMap = new Map(rentMonthlyRows.map((r) => [r.ym, r]));
   const collectedMap = new Map(collectedMonthlyRows.map((r) => [r.ym, r]));
   const expMap = new Map(expenseMonthlyRows.map((r) => [r.ym, r]));
+  const stdExpMap = new Map(standaloneExpenseMonthlyRows.map((r) => [r.ym, r]));
   const depMap = new Map(depositMonthlyRows.map((r) => [r.ym, r]));
 
   return buckets.map((bucket) => {
     const r = rentMap.get(bucket.billingMonth);
     const c = collectedMap.get(bucket.billingMonth);
     const e = expMap.get(bucket.billingMonth);
+    const se = stdExpMap.get(bucket.billingMonth);
     const d = depMap.get(bucket.billingMonth);
 
     const expectedRent = roundCurrency(r?.expected_total);
     const outstandingRent = roundCurrency(r?.outstanding_total);
     const rentCollected = roundCurrency(c?.collected_total);
-    const maintenanceExpenses = roundCurrency(e?.expense_total);
+    const maintenanceExpenses = roundCurrency(
+      roundCurrency(e?.expense_total) + roundCurrency(se?.expense_total)
+    );
     const netRentalIncome = roundCurrency(rentCollected - maintenanceExpenses);
     const depositsCollectedSeparately = roundCurrency(d?.deposit_received);
 
@@ -564,6 +651,7 @@ export async function getMonthlyTrendAnalytics({
       rentCollected,
       outstandingRent,
       maintenanceExpenses,
+      totalExpenses: maintenanceExpenses,
       netRentalIncome,
       depositsCollectedSeparately,
     };
@@ -606,6 +694,8 @@ export async function getYearlyFinancialReport({
       SELECT DISTINCT substr(due_date, 1, 4) AS y FROM ${TABLE_NAMES.PAYMENTS}
       UNION
       SELECT DISTINCT substr(payment_date, 1, 4) AS y FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES}
+      UNION
+      SELECT DISTINCT substr(expense_date, 1, 4) AS y FROM ${TABLE_NAMES.EXPENSES}
     `),
   ]);
 
@@ -640,7 +730,13 @@ export async function getPropertyFinancialAnalytics(options = {}) {
   const { startDate, endDate } = resolveReportPeriod(options);
   const deposits = await getAllDeposits();
 
-  const [propRows, rentAggRows, collectedAggRows, expenseAggRows] = await Promise.all([
+  const [
+    propRows,
+    rentAggRows,
+    collectedAggRows,
+    expenseAggRows,
+    standaloneExpenseAggRows,
+  ] = await Promise.all([
     executeQuery(
       `SELECT
          p.*,
@@ -702,6 +798,20 @@ export async function getPropertyFinancialAnalytics(options = {}) {
        GROUP BY me.property_id;`,
       [startDate, endDate]
     ),
+    executeQuery(
+      `SELECT
+         e.property_id,
+         COALESCE(SUM(e.amount), 0) AS standalone_expenses
+       FROM ${TABLE_NAMES.EXPENSES} e
+       WHERE (e.maintenance_id IS NULL OR NOT EXISTS (
+           SELECT 1 FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} me2
+           WHERE me2.maintenance_request_id = e.maintenance_id
+         ))
+         AND date(e.expense_date) >= date(?)
+         AND date(e.expense_date) <= date(?)
+       GROUP BY e.property_id;`,
+      [startDate, endDate]
+    ),
   ]);
 
   const rentMap = new Map(rentAggRows.map((r) => [r.property_id, r]));
@@ -730,7 +840,10 @@ export async function getPropertyFinancialAnalytics(options = {}) {
     const expectedRent = roundCurrency(rentAgg?.expected_rent);
     const outstandingRent = roundCurrency(rentAgg?.outstanding_rent);
     const rentCollected = roundCurrency(colAgg?.collected_rent);
-    const maintenanceExpenses = roundCurrency(expAgg?.maintenance_expenses);
+    const maintOnly = roundCurrency(expAgg?.maintenance_expenses);
+    const stdAgg = standaloneExpenseAggRows.find((r) => r.property_id === prop.id);
+    const stdOnly = roundCurrency(stdAgg?.standalone_expenses);
+    const maintenanceExpenses = roundCurrency(maintOnly + stdOnly);
     const netRentalIncome = roundCurrency(rentCollected - maintenanceExpenses);
 
     return {
@@ -744,6 +857,8 @@ export async function getPropertyFinancialAnalytics(options = {}) {
       rentCollected,
       outstandingRent,
       maintenanceExpenses,
+      totalExpenses: maintenanceExpenses,
+      standaloneExpenses: stdOnly,
       netRentalIncome,
       paymentCount: Number(colAgg?.payment_count ?? 0) || 0,
       depositsHeldSeparately: depositMap.get(prop.id) || 0,
@@ -760,8 +875,14 @@ export async function getFlatFinancialAnalytics(options = {}) {
   const propClause = propertyId ? 'WHERE f.property_id = ?' : '';
   const propParams = propertyId ? [propertyId] : [];
 
-  const [flatRows, rentAggRows, collectedAggRows, expenseAggRows, recentTxRows] =
-    await Promise.all([
+  const [
+    flatRows,
+    rentAggRows,
+    collectedAggRows,
+    expenseAggRows,
+    standaloneFlatExpenseAggRows,
+    recentTxRows,
+  ] = await Promise.all([
       executeQuery(
         `SELECT
            f.*,
@@ -832,6 +953,22 @@ export async function getFlatFinancialAnalytics(options = {}) {
       ),
       executeQuery(
         `SELECT
+           e.flat_id,
+           COALESCE(SUM(e.amount), 0) AS standalone_expenses
+         FROM ${TABLE_NAMES.EXPENSES} e
+         WHERE e.flat_id IS NOT NULL
+           AND (e.maintenance_id IS NULL OR NOT EXISTS (
+             SELECT 1 FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} me2
+             WHERE me2.maintenance_request_id = e.maintenance_id
+           ))
+           AND date(e.expense_date) >= date(?)
+           AND date(e.expense_date) <= date(?)
+           ${propertyId ? 'AND e.property_id = ?' : ''}
+         GROUP BY e.flat_id;`,
+        [startDate, endDate, ...propParams]
+      ),
+      executeQuery(
+        `SELECT
            pt.id,
            pt.payment_id,
            pt.amount,
@@ -855,6 +992,7 @@ export async function getFlatFinancialAnalytics(options = {}) {
   const rentMap = new Map(rentAggRows.map((r) => [r.flat_id, r]));
   const collectedMap = new Map(collectedAggRows.map((r) => [r.flat_id, r]));
   const expMap = new Map(expenseAggRows.map((r) => [r.flat_id, r]));
+  const stdExpMap = new Map(standaloneFlatExpenseAggRows.map((r) => [r.flat_id, r]));
   const txByFlat = new Map();
 
   for (const tx of recentTxRows) {
@@ -881,7 +1019,9 @@ export async function getFlatFinancialAnalytics(options = {}) {
     const expectedRent = roundCurrency(r?.expected_rent);
     const outstandingRent = roundCurrency(r?.outstanding_rent);
     const rentCollected = roundCurrency(c?.collected_rent);
-    const maintenanceExpenses = roundCurrency(e?.maintenance_expenses);
+    const maintOnly = roundCurrency(e?.maintenance_expenses);
+    const stdOnly = roundCurrency(stdExpMap.get(flat.id)?.standalone_expenses);
+    const maintenanceExpenses = roundCurrency(maintOnly + stdOnly);
     const netRentalIncome = roundCurrency(rentCollected - maintenanceExpenses);
 
     return {
@@ -896,6 +1036,8 @@ export async function getFlatFinancialAnalytics(options = {}) {
       rentCollected,
       outstandingRent,
       maintenanceExpenses,
+      totalExpenses: maintenanceExpenses,
+      standaloneExpenses: stdOnly,
       netRentalIncome,
       paymentHistoryCount: Number(c?.payment_count ?? txs.length) || 0,
       paymentHistory: txs,

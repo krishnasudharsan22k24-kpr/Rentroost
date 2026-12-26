@@ -8,18 +8,66 @@ import {
 } from '../databaseOperations';
 import { TABLE_NAMES } from '../schema';
 import { validatePropertyForm } from '../../utils/validators';
+import { deleteStoredPropertyFile } from '../../utils/propertyDocumentStorage';
+import {
+  getFinancialSummary,
+  getMonthlyTrendAnalytics,
+  getPropertyFinancialAnalytics,
+} from './financialReportRepository';
+import {
+  getFlatsByPropertyId,
+  getFlatStatistics,
+  groupFlatsByBlockAndFloor,
+} from './flatRepository';
+import { getAgreementsByPropertyId } from './agreementRepository';
+import { getMaintenanceRequests, getPropertyMaintenanceSummary } from './maintenanceRepository';
+import {
+  getPropertyActivityTimeline,
+  recordPropertyActivity,
+} from './propertyActivityRepository';
+import { getPropertyDocuments } from './propertyDocumentRepository';
+import {
+  getPropertyExpenses,
+  getPropertyExpenseSummary,
+} from './propertyExpenseRepository';
 
 const PROPERTY_AGGREGATE_SELECT = `
   SELECT
     p.*,
     COUNT(DISTINCT f.id) AS added_flats_count,
-    COALESCE(SUM(CASE WHEN ta.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS occupied_flats_count,
-    COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied') THEN 1 ELSE 0 END), 0) AS vacant_flats_count,
-    COALESCE(SUM(CASE WHEN LOWER(COALESCE(f.status, 'vacant')) != 'inactive' THEN COALESCE(f.monthly_rent, 0) ELSE 0 END), 0) AS monthly_rental_value
+    COALESCE(SUM(CASE
+      WHEN (ta.id IS NOT NULL AND LOWER(COALESCE(t.status, 'active')) != 'upcoming')
+        OR (ta.id IS NULL AND a.id IS NOT NULL AND LOWER(COALESCE(f.status, 'vacant')) != 'reserved')
+      THEN 1 ELSE 0 END), 0) AS occupied_flats_count,
+    COALESCE(SUM(CASE
+      WHEN (ta.id IS NOT NULL AND LOWER(COALESCE(t.status, 'active')) = 'upcoming')
+        OR (ta.id IS NULL AND a.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) = 'reserved')
+      THEN 1 ELSE 0 END), 0) AS reserved_flats_count,
+    COALESCE(SUM(CASE
+      WHEN ta.id IS NULL AND a.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied')
+      THEN 1 ELSE 0 END), 0) AS vacant_flats_count,
+    COALESCE(SUM(CASE
+      WHEN LOWER(COALESCE(f.status, 'vacant')) NOT IN ('inactive', 'unavailable')
+      THEN COALESCE(f.monthly_rent, 0) ELSE 0 END), 0) AS monthly_rental_value
   FROM ${TABLE_NAMES.PROPERTIES} p
   LEFT JOIN ${TABLE_NAMES.FLATS} f ON f.property_id = p.id
   LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
     ON ta.flat_id = f.id AND LOWER(ta.status) = 'active'
+  LEFT JOIN ${TABLE_NAMES.TENANTS} t
+    ON t.id = ta.tenant_id
+  LEFT JOIN ${TABLE_NAMES.AGREEMENTS} a
+    ON a.id = (
+      SELECT ag2.id
+      FROM ${TABLE_NAMES.AGREEMENTS} ag2
+      LEFT JOIN ${TABLE_NAMES.TENANTS} ag2_t ON ag2_t.id = ag2.tenant_id
+      LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ag2_ta ON ag2_ta.id = ag2.tenant_assignment_id
+      WHERE ag2.flat_id = f.id
+        AND LOWER(COALESCE(ag2.status, 'active')) IN ('active', 'expiring soon', 'expiring_soon')
+        AND LOWER(COALESCE(ag2_t.status, 'active')) NOT IN ('vacated', 'inactive')
+        AND LOWER(COALESCE(ag2_ta.status, 'active')) = 'active'
+        AND date(COALESCE(ag2.end_date, '9999-12-31')) >= date('now', 'localtime')
+      LIMIT 1
+    )
 `;
 
 function escapeLikePattern(value = '') {
@@ -36,6 +84,54 @@ function assertValidPropertyId(propertyId) {
 function formatValidationMessage(errors = {}) {
   const firstError = Object.values(errors).find(Boolean);
   return firstError || 'Please complete all required property fields correctly.';
+}
+
+function normalizeAmenitiesValue(raw) {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
+      .join(', ');
+  }
+  return String(raw || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+function parseAmenitiesList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item || '').trim()).filter(Boolean);
+  }
+  return String(raw || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function normalizeGalleryUris(rawGallery, fallbackImageUri = '') {
+  let list = [];
+  if (Array.isArray(rawGallery)) {
+    list = rawGallery;
+  } else if (typeof rawGallery === 'string' && rawGallery.trim()) {
+    try {
+      const parsed = JSON.parse(rawGallery);
+      if (Array.isArray(parsed)) {
+        list = parsed;
+      }
+    } catch {
+      list = rawGallery.split(',').map((s) => s.trim());
+    }
+  }
+  const unique = [];
+  for (const item of [fallbackImageUri, ...list]) {
+    const uri = String(item || '').trim();
+    if (uri && !unique.includes(uri)) {
+      unique.push(uri);
+    }
+  }
+  return unique;
 }
 
 function normalizePropertyPayload(input = {}, fallback = {}) {
@@ -56,6 +152,19 @@ function normalizePropertyPayload(input = {}, fallback = {}) {
   const floorsRaw = pick('floors', 'number_of_floors', '');
   const totalFlatsRaw = pick('totalFlats', 'total_flats', '');
   const description = String(pick('description', 'description', '')).trim();
+  const purchaseDate = String(pick('purchaseDate', 'purchase_date', '')).trim();
+  const notes = String(pick('notes', 'notes', '')).trim();
+  const amenitiesRaw = pick('amenities', 'amenities', '');
+  const amenities = normalizeAmenitiesValue(amenitiesRaw);
+  const imageUriRaw = String(pick('imageUri', 'image_uri', '')).trim();
+  const rawGallery =
+    input.galleryUris !== undefined
+      ? input.galleryUris
+      : input.gallery_uris_json !== undefined
+      ? input.gallery_uris_json
+      : fallback.galleryUris ?? fallback.gallery_uris_json ?? [];
+  const galleryUris = normalizeGalleryUris(rawGallery, imageUriRaw);
+  const primaryImageUri = imageUriRaw || galleryUris[0] || '';
 
   const validation = validatePropertyForm({
     name,
@@ -67,6 +176,7 @@ function normalizePropertyPayload(input = {}, fallback = {}) {
     floors: floorsRaw,
     totalFlats: totalFlatsRaw,
     description,
+    purchaseDate,
   });
 
   if (!validation.isValid) {
@@ -85,6 +195,11 @@ function normalizePropertyPayload(input = {}, fallback = {}) {
     number_of_floors: Number(floorsRaw),
     total_flats: Number(totalFlatsRaw),
     description,
+    image_uri: primaryImageUri || null,
+    gallery_uris_json: JSON.stringify(galleryUris),
+    amenities,
+    purchase_date: purchaseDate || null,
+    notes,
   };
 }
 
@@ -97,13 +212,18 @@ export function mapPropertyRow(row) {
   const configuredTotalFlats = Math.max(0, Number(row.total_flats) || 0);
   const addedFlatsCount = Math.max(0, Number(row.added_flats_count) || 0);
   const occupiedFlats = Math.max(0, Number(row.occupied_flats_count) || 0);
+  const reservedFlats = Math.max(0, Number(row.reserved_flats_count) || 0);
   const registeredVacantFlats = Math.max(0, Number(row.vacant_flats_count) || 0);
   const effectiveTotalFlats = Math.max(configuredTotalFlats, addedFlatsCount);
-  const vacantFlats = Math.max(0, effectiveTotalFlats - occupiedFlats);
+  const unaddedSlots = Math.max(0, configuredTotalFlats - addedFlatsCount);
+  const vacantFlats = Math.max(0, unaddedSlots + registeredVacantFlats);
   const occupancyPercentage =
     effectiveTotalFlats > 0
       ? Math.round((occupiedFlats / effectiveTotalFlats) * 100)
       : 0;
+  const galleryUris = normalizeGalleryUris(row.gallery_uris_json, row.image_uri || '');
+  const imageUri = String(row.image_uri || galleryUris[0] || '').trim();
+  const amenitiesList = parseAmenitiesList(row.amenities);
 
   return {
     id: row.id,
@@ -121,11 +241,18 @@ export function mapPropertyRow(row) {
     effectiveTotalFlats,
     addedFlatsCount,
     occupiedFlats,
+    reservedFlats,
     vacantFlats,
     registeredVacantFlats,
     occupancyPercentage,
     monthlyRentalValue: Number(row.monthly_rental_value) || 0,
     description: row.description || '',
+    imageUri,
+    galleryUris,
+    amenities: amenitiesList.join(', '),
+    amenitiesList,
+    purchaseDate: row.purchase_date || '',
+    notes: row.notes || '',
     createdAt: row.created_at || '',
     updatedAt: row.updated_at || '',
   };
@@ -144,6 +271,16 @@ export async function createProperty(propertyInput = {}) {
     ...normalized,
     created_at: nowIso,
     updated_at: nowIso,
+  });
+
+  await recordPropertyActivity({
+    propertyId: id,
+    eventType: 'property_created',
+    title: 'Property Added',
+    description: `${normalized.property_name} (${normalized.property_type}) registered with ${normalized.total_flats} unit(s).`,
+    eventDate: nowIso.slice(0, 10),
+    dedupeKey: `property_created:${id}`,
+    metadata: { propertyId: id },
   });
 
   return getPropertyById(id);
@@ -181,29 +318,84 @@ export async function getPropertyById(propertyId, dbOverride = null) {
 }
 
 /**
- * Searches saved properties by name, address, city, state, PIN code, or property type.
+ * Searches, filters, and sorts saved properties.
+ * Accepts either a plain string query or { query, propertyType, occupancyStatus, vacantOnly, sortBy }.
  */
-export async function searchProperties(query = '') {
-  const trimmed = String(query || '').trim();
+export async function searchProperties(options = '') {
+  const isStringArg = typeof options === 'string';
+  const query = isStringArg ? options : String(options?.query || '');
+  const propertyType = isStringArg ? 'All' : String(options?.propertyType || 'All');
+  const occupancyStatus = isStringArg ? 'All' : String(options?.occupancyStatus || 'All');
+  const vacantOnly = isStringArg ? false : Boolean(options?.vacantOnly);
+  const sortBy = isStringArg ? 'newest' : String(options?.sortBy || 'newest');
+
+  const trimmed = query.trim();
+  let rows;
+
   if (!trimmed) {
-    return getAllProperties();
+    rows = await executeQuery(
+      `${PROPERTY_AGGREGATE_SELECT}
+       GROUP BY p.id
+       ORDER BY datetime(p.created_at) DESC, p.property_name COLLATE NOCASE ASC;`
+    );
+  } else {
+    const pattern = `%${escapeLikePattern(trimmed)}%`;
+    rows = await executeQuery(
+      `${PROPERTY_AGGREGATE_SELECT}
+       WHERE p.property_name LIKE ? ESCAPE '\\'
+          OR p.address LIKE ? ESCAPE '\\'
+          OR p.city LIKE ? ESCAPE '\\'
+          OR p.state LIKE ? ESCAPE '\\'
+          OR p.pincode LIKE ? ESCAPE '\\'
+          OR p.property_type LIKE ? ESCAPE '\\'
+       GROUP BY p.id
+       ORDER BY datetime(p.created_at) DESC, p.property_name COLLATE NOCASE ASC;`,
+      [pattern, pattern, pattern, pattern, pattern, pattern]
+    );
   }
 
-  const pattern = `%${escapeLikePattern(trimmed)}%`;
-  const rows = await executeQuery(
-    `${PROPERTY_AGGREGATE_SELECT}
-     WHERE p.property_name LIKE ? ESCAPE '\\'
-        OR p.address LIKE ? ESCAPE '\\'
-        OR p.city LIKE ? ESCAPE '\\'
-        OR p.state LIKE ? ESCAPE '\\'
-        OR p.pincode LIKE ? ESCAPE '\\'
-        OR p.property_type LIKE ? ESCAPE '\\'
-     GROUP BY p.id
-     ORDER BY datetime(p.created_at) DESC, p.property_name COLLATE NOCASE ASC;`,
-    [pattern, pattern, pattern, pattern, pattern, pattern]
-  );
+  let items = rows.map(mapPropertyRow);
 
-  return rows.map(mapPropertyRow);
+  if (propertyType && propertyType !== 'All') {
+    items = items.filter(
+      (item) => item.propertyType.toLowerCase() === propertyType.toLowerCase()
+    );
+  }
+
+  if (vacantOnly) {
+    items = items.filter((item) => item.vacantFlats > 0);
+  }
+
+  if (occupancyStatus && occupancyStatus !== 'All') {
+    const filterKey = occupancyStatus.toLowerCase();
+    if (filterKey === 'fully occupied') {
+      items = items.filter((item) => item.occupiedFlats > 0 && item.vacantFlats === 0);
+    } else if (filterKey === 'partially occupied') {
+      items = items.filter((item) => item.occupiedFlats > 0 && item.vacantFlats > 0);
+    } else if (filterKey === 'vacant' || filterKey === 'has vacant flats') {
+      items = items.filter((item) => item.vacantFlats > 0);
+    } else if (filterKey === 'reserved') {
+      items = items.filter((item) => item.reservedFlats > 0);
+    }
+  }
+
+  if (sortBy === 'name_asc') {
+    items.sort((a, b) => a.name.localeCompare(b.name));
+  } else if (sortBy === 'occupancy_desc') {
+    items.sort(
+      (a, b) =>
+        b.occupancyPercentage - a.occupancyPercentage ||
+        b.occupiedFlats - a.occupiedFlats ||
+        a.name.localeCompare(b.name)
+    );
+  } else if (sortBy === 'rent_desc') {
+    items.sort(
+      (a, b) =>
+        b.monthlyRentalValue - a.monthlyRentalValue || a.name.localeCompare(b.name)
+    );
+  }
+
+  return items;
 }
 
 /**
@@ -236,6 +428,11 @@ export async function updateProperty(propertyId, updates = {}) {
          number_of_floors = ?,
          total_flats = ?,
          description = ?,
+         image_uri = ?,
+         gallery_uris_json = ?,
+         amenities = ?,
+         purchase_date = ?,
+         notes = ?,
          updated_at = ?
      WHERE id = ?;`,
     [
@@ -248,10 +445,32 @@ export async function updateProperty(propertyId, updates = {}) {
       normalized.number_of_floors,
       normalized.total_flats,
       normalized.description,
+      normalized.image_uri,
+      normalized.gallery_uris_json,
+      normalized.amenities,
+      normalized.purchase_date,
+      normalized.notes,
       nowIso,
       id,
     ]
   );
+
+  const removedGallery = (existing.galleryUris || []).filter(
+    (uri) => uri && !normalizeGalleryUris(normalized.gallery_uris_json, normalized.image_uri || '').includes(uri)
+  );
+  for (const oldUri of removedGallery) {
+    await deleteStoredPropertyFile(oldUri);
+  }
+
+  await recordPropertyActivity({
+    propertyId: id,
+    eventType: 'property_updated',
+    title: 'Property Profile Updated',
+    description: `${normalized.property_name} details saved (${normalized.total_flats} total unit(s)).`,
+    eventDate: nowIso.slice(0, 10),
+    dedupeKey: `property_updated:${id}:${nowIso}`,
+    metadata: { propertyId: id },
+  });
 
   return getPropertyById(id);
 }
@@ -265,12 +484,15 @@ export async function deleteProperty(propertyId) {
   const id = assertValidPropertyId(propertyId);
 
   let result = { deleted: false, propertyId: id, deletedFlatsCount: 0 };
+  let existingSnapshot = null;
+  let docUrisToDelete = [];
 
   await runTransaction(async (txn) => {
     const existing = await getPropertyById(id, txn);
     if (!existing) {
       throw new Error('Property record not found.');
     }
+    existingSnapshot = existing;
 
     const [
       occupiedRow,
@@ -280,6 +502,7 @@ export async function deleteProperty(propertyId) {
       maintenanceRow,
       expensesRow,
       unassignedFlatsRow,
+      docRows,
     ] = await Promise.all([
       queryFirst(
         `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS}
@@ -324,7 +547,14 @@ export async function deleteProperty(propertyId) {
         [id],
         txn
       ),
+      executeQuery(
+        `SELECT file_uri FROM ${TABLE_NAMES.PROPERTY_DOCUMENTS} WHERE property_id = ?;`,
+        [id],
+        txn
+      ),
     ]);
+
+    docUrisToDelete = (docRows || []).map((d) => d.file_uri).filter(Boolean);
 
     const blockers = [];
     const occupiedCount = Number(occupiedRow?.count) || 0;
@@ -382,6 +612,12 @@ export async function deleteProperty(propertyId) {
     };
   });
 
+  if (result.deleted) {
+    for (const uri of [...(existingSnapshot?.galleryUris || []), ...docUrisToDelete]) {
+      await deleteStoredPropertyFile(uri);
+    }
+  }
+
   return result;
 }
 
@@ -398,6 +634,7 @@ export async function getPropertyStatistics() {
       acc.addedFlatsCount += item.addedFlatsCount;
       acc.totalFlats += item.effectiveTotalFlats;
       acc.occupiedFlats += item.occupiedFlats;
+      acc.reservedFlats += item.reservedFlats;
       acc.vacantFlats += item.vacantFlats;
       acc.totalExpectedMonthlyRent += item.monthlyRentalValue;
       return acc;
@@ -408,6 +645,7 @@ export async function getPropertyStatistics() {
       addedFlatsCount: 0,
       totalFlats: 0,
       occupiedFlats: 0,
+      reservedFlats: 0,
       vacantFlats: 0,
       totalExpectedMonthlyRent: 0,
       occupancyPercentage: 0,
@@ -420,4 +658,300 @@ export async function getPropertyStatistics() {
       : 0;
 
   return summary;
+}
+
+/**
+ * Computes complete Property Portfolio Dashboard KPIs, actual vs expected financial metrics,
+ * property-by-property comparison analytics, and upcoming move-in/move-out queues.
+ */
+export async function getPortfolioOverviewAnalytics(options = {}) {
+  const period = options.period || 'THIS_MONTH';
+  const refDate =
+    options.referenceDate || new Date().toISOString().slice(0, 10);
+
+  const [
+    properties,
+    portfolioStats,
+    financialSummary,
+    propertyFinancialRows,
+    upcomingMoveIns,
+    upcomingMoveOuts,
+  ] = await Promise.all([
+    getAllProperties(),
+    getPropertyStatistics(),
+    getFinancialSummary({
+      period,
+      month: options.month,
+      year: options.year,
+      referenceDate: refDate,
+    }),
+    getPropertyFinancialAnalytics({
+      period,
+      month: options.month,
+      year: options.year,
+      referenceDate: refDate,
+    }),
+    executeQuery(
+      `SELECT t.id AS tenant_id, t.full_name, t.joining_date, t.status AS tenant_status,
+              p.id AS property_id, p.property_name, f.id AS flat_id, f.flat_number
+       FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
+       INNER JOIN ${TABLE_NAMES.TENANTS} t ON t.id = ta.tenant_id
+       INNER JOIN ${TABLE_NAMES.PROPERTIES} p ON p.id = ta.property_id
+       INNER JOIN ${TABLE_NAMES.FLATS} f ON f.id = ta.flat_id
+       WHERE LOWER(ta.status) = 'active'
+         AND (LOWER(COALESCE(t.status, 'active')) = 'upcoming' OR date(ta.joining_date) > date(?))
+       ORDER BY date(ta.joining_date) ASC;`,
+      [refDate]
+    ),
+    executeQuery(
+      `SELECT t.id AS tenant_id, t.full_name, t.expected_move_out_date, t.notice_date,
+              t.status AS tenant_status, p.id AS property_id, p.property_name,
+              f.id AS flat_id, f.flat_number, a.end_date AS agreement_end_date
+       FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
+       INNER JOIN ${TABLE_NAMES.TENANTS} t ON t.id = ta.tenant_id
+       INNER JOIN ${TABLE_NAMES.PROPERTIES} p ON p.id = ta.property_id
+       INNER JOIN ${TABLE_NAMES.FLATS} f ON f.id = ta.flat_id
+       LEFT JOIN ${TABLE_NAMES.AGREEMENTS} a
+         ON a.flat_id = f.id AND a.tenant_id = t.id AND LOWER(COALESCE(a.status, 'active')) != 'terminated'
+       WHERE LOWER(ta.status) = 'active'
+         AND (
+           LOWER(COALESCE(t.status, 'active')) = 'notice_period'
+           OR (t.expected_move_out_date IS NOT NULL AND trim(t.expected_move_out_date) != '')
+           OR (a.end_date IS NOT NULL AND date(a.end_date) >= date(?) AND date(a.end_date) <= date(?, '+30 days'))
+         )
+       ORDER BY date(COALESCE(NULLIF(t.expected_move_out_date, ''), a.end_date, '9999-12-31')) ASC;`,
+      [refDate, refDate]
+    ),
+  ]);
+
+  const finByPropId = new Map(
+    (propertyFinancialRows || []).map((item) => [item.propertyId, item])
+  );
+
+  const propertyComparison = properties.map((prop) => {
+    const fin = finByPropId.get(prop.id);
+    const periodExpectedRent = Number(fin?.expectedRent) || 0;
+    const periodCollectedRent = Number(fin?.rentCollected) || 0;
+    const periodOutstandingRent = Number(fin?.outstandingRent) || 0;
+    const periodExpenses = Number(fin?.totalExpenses ?? fin?.maintenanceExpenses) || 0;
+    const periodNetIncome = Number(fin?.netRentalIncome) || 0;
+    return {
+      propertyId: prop.id,
+      propertyName: prop.name,
+      propertyType: prop.propertyType,
+      city: prop.city,
+      totalFlats: prop.effectiveTotalFlats,
+      occupiedFlats: prop.occupiedFlats,
+      reservedFlats: prop.reservedFlats,
+      vacantFlats: prop.vacantFlats,
+      occupancyPercentage: prop.occupancyPercentage,
+      configuredMonthlyRent: prop.monthlyRentalValue,
+      expectedRent:
+        periodExpectedRent > 0 ? periodExpectedRent : prop.monthlyRentalValue,
+      billedExpectedRent: periodExpectedRent,
+      collectedRent: periodCollectedRent,
+      outstandingRent: periodOutstandingRent,
+      expenses: periodExpenses,
+      netIncome: periodNetIncome,
+      depositsHeld: Number(fin?.depositsHeldSeparately) || 0,
+    };
+  });
+
+  const expectedFromConfigured = portfolioStats.totalExpectedMonthlyRent;
+  const expectedFromRentRecords = Number(financialSummary?.expectedRent) || 0;
+  const displayExpectedRent =
+    period === 'THIS_MONTH' || period === 'PREVIOUS_MONTH'
+      ? Math.max(expectedFromRentRecords, expectedFromConfigured)
+      : expectedFromRentRecords;
+
+  return {
+    periodInfo: financialSummary?.periodInfo || { period, label: period },
+    totalProperties: portfolioStats.totalProperties,
+    totalFlats: portfolioStats.totalFlats,
+    occupiedFlats: portfolioStats.occupiedFlats,
+    reservedFlats: portfolioStats.reservedFlats,
+    vacantFlats: portfolioStats.vacantFlats,
+    occupancyPercentage: portfolioStats.occupancyPercentage,
+    configuredMonthlyExpectedRent: expectedFromConfigured,
+    billedExpectedRent: expectedFromRentRecords,
+    totalExpectedMonthlyRent: displayExpectedRent,
+    actualCollectedRent: Number(financialSummary?.rentCollected) || 0,
+    outstandingRent: Number(financialSummary?.outstandingRent) || 0,
+    totalExpenses: Number(financialSummary?.totalExpenses ?? financialSummary?.maintenanceExpenses) || 0,
+    netRentalIncome: Number(financialSummary?.netRentalIncome) || 0,
+    securityDepositsHeld: Number(financialSummary?.securityDeposits?.currentlyHeld) || 0,
+    propertyComparison,
+    upcomingMoveIns: upcomingMoveIns.map((r) => ({
+      tenantId: r.tenant_id,
+      tenantName: r.full_name,
+      joiningDate: r.joining_date,
+      propertyId: r.property_id,
+      propertyName: r.property_name,
+      flatId: r.flat_id,
+      flatNumber: r.flat_number,
+    })),
+    upcomingMoveOuts: upcomingMoveOuts.map((r) => ({
+      tenantId: r.tenant_id,
+      tenantName: r.full_name,
+      expectedMoveOutDate: r.expected_move_out_date || r.agreement_end_date || '',
+      noticeDate: r.notice_date || '',
+      propertyId: r.property_id,
+      propertyName: r.property_name,
+      flatId: r.flat_id,
+      flatNumber: r.flat_number,
+    })),
+  };
+}
+
+/**
+ * Loads the complete multi-section Property Details workspace payload from SQLite.
+ */
+export async function getPropertyDetailedWorkspace(propertyId, options = {}) {
+  const id = assertValidPropertyId(propertyId);
+  const period = options.period || 'THIS_MONTH';
+  const refDate = options.referenceDate || new Date().toISOString().slice(0, 10);
+
+  const property = await getPropertyById(id);
+  if (!property) {
+    return null;
+  }
+
+  const [
+    flatStats,
+    flats,
+    agreements,
+    maintenanceRequests,
+    maintenanceSummary,
+    expenses,
+    expenseSummary,
+    documents,
+    analytics,
+    monthlyTrend,
+    activityTimeline,
+    tenantAssignmentRows,
+    rentRows,
+    paymentTxRows,
+  ] = await Promise.all([
+    getFlatStatistics(id),
+    getFlatsByPropertyId(id),
+    getAgreementsByPropertyId(id),
+    getMaintenanceRequests({ propertyId: id }),
+    getPropertyMaintenanceSummary(id),
+    getPropertyExpenses({ propertyId: id, includeMaintenance: true }),
+    getPropertyExpenseSummary({ propertyId: id }),
+    getPropertyDocuments(id),
+    getFinancialSummary({
+      propertyId: id,
+      period,
+      year: options.year,
+      referenceDate: refDate,
+    }),
+    getMonthlyTrendAnalytics({
+      propertyId: id,
+      year: options.year,
+      referenceDate: refDate,
+    }),
+    getPropertyActivityTimeline(id),
+    executeQuery(
+      `SELECT ta.*, t.full_name AS tenant_name, t.phone AS tenant_phone,
+              t.status AS tenant_status, t.expected_move_out_date, t.notice_date,
+              f.flat_number, f.block_wing
+       FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
+       INNER JOIN ${TABLE_NAMES.TENANTS} t ON t.id = ta.tenant_id
+       INNER JOIN ${TABLE_NAMES.FLATS} f ON f.id = ta.flat_id
+       WHERE ta.property_id = ? AND LOWER(ta.status) = 'active'
+       ORDER BY date(ta.joining_date) DESC;`,
+      [id]
+    ),
+    executeQuery(
+      `SELECT pay.*, t.full_name AS tenant_name, f.flat_number
+       FROM ${TABLE_NAMES.PAYMENTS} pay
+       INNER JOIN ${TABLE_NAMES.TENANTS} t ON t.id = pay.tenant_id
+       INNER JOIN ${TABLE_NAMES.FLATS} f ON f.id = pay.flat_id
+       WHERE pay.property_id = ?
+       ORDER BY pay.billing_month DESC, date(pay.due_date) DESC
+       LIMIT 30;`,
+      [id]
+    ),
+    executeQuery(
+      `SELECT pt.*, pay.billing_month, t.full_name AS tenant_name, f.flat_number
+       FROM ${TABLE_NAMES.PAYMENT_TRANSACTIONS} pt
+       INNER JOIN ${TABLE_NAMES.PAYMENTS} pay ON pay.id = pt.payment_id
+       INNER JOIN ${TABLE_NAMES.TENANTS} t ON t.id = COALESCE(pt.tenant_id, pay.tenant_id)
+       INNER JOIN ${TABLE_NAMES.FLATS} f ON f.id = pay.flat_id
+       WHERE pay.property_id = ?
+       ORDER BY date(pt.payment_date) DESC, datetime(pt.created_at) DESC
+       LIMIT 30;`,
+      [id]
+    ),
+  ]);
+
+  const tenants = tenantAssignmentRows.map((row) => ({
+    assignmentId: row.id,
+    tenantId: row.tenant_id,
+    fullName: row.tenant_name || '',
+    phone: row.tenant_phone || '',
+    tenantStatus: row.tenant_status || 'active',
+    flatId: row.flat_id,
+    flatNumber: row.flat_number || '',
+    blockWing: row.block_wing || '',
+    joiningDate: row.joining_date || '',
+    expectedMoveOutDate: row.expected_move_out_date || '',
+    noticeDate: row.notice_date || '',
+    monthlyRent: Number(row.monthly_rent) || 0,
+    securityDeposit: Number(row.security_deposit) || 0,
+  }));
+
+  const upcomingMoveIns = tenants.filter(
+    (t) =>
+      String(t.tenantStatus || '').toLowerCase() === 'upcoming' ||
+      (t.joiningDate && t.joiningDate > refDate)
+  );
+  const upcomingMoveOuts = tenants.filter(
+    (t) =>
+      String(t.tenantStatus || '').toLowerCase() === 'notice_period' ||
+      Boolean(t.expectedMoveOutDate)
+  );
+
+  return {
+    property,
+    flatStats,
+    flats,
+    flatGroups: groupFlatsByBlockAndFloor(flats),
+    tenants,
+    upcomingMoveIns,
+    upcomingMoveOuts,
+    agreements,
+    rentRecords: rentRows.map((r) => ({
+      id: r.id,
+      tenantId: r.tenant_id,
+      tenantName: r.tenant_name || '',
+      flatNumber: r.flat_number || '',
+      billingMonth: r.billing_month || '',
+      rentDue: Number(r.rent_due) || 0,
+      paidAmount: Number(r.paid_amount) || 0,
+      outstandingAmount: Math.max(0, (Number(r.rent_due) || 0) - (Number(r.paid_amount) || 0)),
+      dueDate: r.due_date || '',
+      status: r.status || 'pending',
+    })),
+    paymentTransactions: paymentTxRows.map((pt) => ({
+      id: pt.id,
+      paymentId: pt.payment_id,
+      tenantName: pt.tenant_name || '',
+      flatNumber: pt.flat_number || '',
+      billingMonth: pt.billing_month || '',
+      amount: Number(pt.amount) || 0,
+      paymentDate: pt.payment_date || '',
+      paymentMethod: pt.payment_method || 'Cash',
+      receiptNumber: pt.receipt_number || '',
+    })),
+    maintenanceRequests,
+    maintenanceSummary,
+    expenses,
+    expenseSummary,
+    documents,
+    analytics,
+    monthlyTrend,
+    activityTimeline,
+  };
 }

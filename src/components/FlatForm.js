@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,16 +13,32 @@ import CustomButton from './CustomButton';
 import CustomInput from './CustomInput';
 import StatusBadge from './StatusBadge';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
-import { validateFlatForm } from '../utils/validators';
+import {
+  FLAT_TYPES,
+  FURNISHING_STATUSES,
+  validateFlatForm,
+} from '../utils/validators';
 
 const DEFAULT_FLAT_VALUES = {
   flatNumber: '',
+  blockWing: '',
   floorNumber: '',
+  flatType: '',
+  furnishingStatus: 'Unfurnished',
   monthlyRent: '',
+  securityDeposit: '',
   bedrooms: '',
   bathrooms: '',
   description: '',
+  notes: '',
 };
+
+const EDITABLE_UNASSIGNED_STATUSES = [
+  'Vacant',
+  'Reserved',
+  'Under Maintenance',
+  'Unavailable',
+];
 
 /**
  * Shared flat registration & editing form reused by AddFlatScreen and EditFlatScreen.
@@ -41,15 +58,24 @@ export default function FlatForm({
     ...(initialValues
       ? {
           flatNumber: initialValues.flatNumber ?? '',
+          blockWing: initialValues.blockWing ?? '',
           floorNumber:
             initialValues.floorNumber !== undefined &&
             initialValues.floorNumber !== null
               ? String(initialValues.floorNumber)
               : '',
+          flatType: initialValues.flatType ?? '',
+          furnishingStatus: initialValues.furnishingStatus || 'Unfurnished',
           monthlyRent:
             initialValues.monthlyRent !== undefined &&
             initialValues.monthlyRent !== null
               ? String(initialValues.monthlyRent)
+              : '',
+          securityDeposit:
+            initialValues.securityDeposit !== undefined &&
+            initialValues.securityDeposit !== null &&
+            Number(initialValues.securityDeposit) > 0
+              ? String(initialValues.securityDeposit)
               : '',
           bedrooms:
             initialValues.bedrooms !== undefined && initialValues.bedrooms !== null
@@ -61,12 +87,24 @@ export default function FlatForm({
               ? String(initialValues.bathrooms)
               : '',
           description: initialValues.description ?? '',
+          notes: initialValues.notes ?? '',
         }
       : {}),
   }));
+  const [selectedStatus, setSelectedStatus] = useState(
+    () => initialValues?.status || 'Vacant'
+  );
   const [errors, setErrors] = useState({});
 
-  const currentStatus = initialValues?.status || 'Vacant';
+  const isTenantBound = Boolean(
+    initialValues?.activeAssignmentId ||
+      initialValues?.activeAgreementId ||
+      initialValues?.rawStatus === 'occupied' ||
+      (initialValues?.rawStatus === 'reserved' && initialValues?.tenantId)
+  );
+  const currentStatus = isTenantBound
+    ? initialValues?.status || 'Occupied'
+    : selectedStatus;
 
   const updateField = (field, nextValue) => {
     setValues((prev) => ({ ...prev, [field]: nextValue }));
@@ -88,14 +126,23 @@ export default function FlatForm({
     }
     setErrors({});
     if (typeof onSubmit === 'function') {
-      onSubmit({
+      const payload = {
         flatNumber: values.flatNumber.trim(),
+        blockWing: values.blockWing.trim(),
         floorNumber: Number(values.floorNumber),
+        flatType: values.flatType.trim(),
+        furnishingStatus: values.furnishingStatus.trim(),
         monthlyRent: Number(values.monthlyRent),
+        securityDeposit: values.securityDeposit ? Number(values.securityDeposit) : 0,
         bedrooms: Number(values.bedrooms),
         bathrooms: Number(values.bathrooms),
         description: values.description.trim(),
-      });
+        notes: values.notes.trim(),
+      };
+      if (!isTenantBound) {
+        payload.status = selectedStatus;
+      }
+      onSubmit(payload);
     }
   };
 
@@ -210,13 +257,141 @@ export default function FlatForm({
             />
           </View>
 
+          <View style={styles.rowFields}>
+            <CustomInput
+              label="Block / Wing"
+              value={values.blockWing}
+              onChangeText={(text) => updateField('blockWing', text)}
+              placeholder="e.g., Block A"
+              editable={!loading}
+              style={styles.halfField}
+            />
+            <CustomInput
+              label="Security Deposit (₹)"
+              value={values.securityDeposit}
+              onChangeText={(text) =>
+                updateField('securityDeposit', text.replace(/[^0-9.]/g, ''))
+              }
+              placeholder="e.g., 50000"
+              keyboardType="numeric"
+              error={errors.securityDeposit}
+              editable={!loading}
+              style={styles.halfField}
+            />
+          </View>
+
+          <View style={styles.chipSection}>
+            <Text style={styles.chipSectionLabel}>Flat Type</Text>
+            <View style={styles.chipsWrap}>
+              {FLAT_TYPES.map((typeItem) => {
+                const selected = values.flatType === typeItem;
+                return (
+                  <TouchableOpacity
+                    key={typeItem}
+                    style={[styles.chip, selected ? styles.chipSelected : null]}
+                    onPress={() =>
+                      updateField('flatType', selected ? '' : typeItem)
+                    }
+                    activeOpacity={0.8}
+                    disabled={loading}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        selected ? styles.chipTextSelected : null,
+                      ]}
+                    >
+                      {typeItem}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.chipSection}>
+            <Text style={styles.chipSectionLabel}>Furnishing Status</Text>
+            <View style={styles.chipsWrap}>
+              {FURNISHING_STATUSES.map((furnishing) => {
+                const selected = values.furnishingStatus === furnishing;
+                return (
+                  <TouchableOpacity
+                    key={furnishing}
+                    style={[styles.chip, selected ? styles.chipSelected : null]}
+                    onPress={() => updateField('furnishingStatus', furnishing)}
+                    activeOpacity={0.8}
+                    disabled={loading}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        selected ? styles.chipTextSelected : null,
+                      ]}
+                    >
+                      {furnishing}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.chipSection}>
+            <Text style={styles.chipSectionLabel}>Occupancy Status</Text>
+            {isTenantBound ? (
+              <Text style={styles.helperStatusNote}>
+                This unit has an active tenant or rental agreement ({currentStatus}) and cannot be manually marked vacant until the tenancy ends.
+              </Text>
+            ) : (
+              <View style={styles.chipsWrap}>
+                {EDITABLE_UNASSIGNED_STATUSES.map((st) => {
+                  const selected = selectedStatus === st;
+                  return (
+                    <TouchableOpacity
+                      key={st}
+                      style={[styles.chip, selected ? styles.chipSelected : null]}
+                      onPress={() => setSelectedStatus(st)}
+                      activeOpacity={0.8}
+                      disabled={loading}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          selected ? styles.chipTextSelected : null,
+                        ]}
+                      >
+                        {st}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
           <CustomInput
             label="Flat Description"
             value={values.description}
             onChangeText={(text) => updateField('description', text)}
-            placeholder="Optional unit notes (balcony, furnishing, meter info)"
+            placeholder="Optional unit notes (balcony, water meter, facing)"
             multiline
-            numberOfLines={3}
+            numberOfLines={2}
+            editable={!loading}
+          />
+
+          <CustomInput
+            label="Flat-Specific Notes"
+            value={values.notes}
+            onChangeText={(text) => updateField('notes', text)}
+            placeholder="Keys handed over, EB meter ID, parking slot number"
+            multiline
+            numberOfLines={2}
             editable={!loading}
             style={styles.lastField}
           />
@@ -327,5 +502,45 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
+  },
+  chipSection: {
+    marginBottom: SPACING.LG,
+  },
+  chipSectionLabel: {
+    ...COMPONENT_STYLES.inputLabel,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.SM,
+  },
+  chip: {
+    paddingHorizontal: SPACING.MD,
+    paddingVertical: SPACING.SM,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  chipSelected: {
+    backgroundColor: COLORS.primaryNavy,
+    borderColor: COLORS.primaryNavy,
+  },
+  chipText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryText,
+    fontWeight: '600',
+  },
+  chipTextSelected: {
+    color: COLORS.white,
+  },
+  helperStatusNote: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    borderWidth: 1,
+    borderColor: COLORS.divider,
   },
 });

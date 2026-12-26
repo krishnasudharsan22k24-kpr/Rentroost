@@ -10,6 +10,8 @@ const TABLES_WITHOUT_UPDATED_AT = new Set([
   'maintenance_attachments',
   'tenant_documents',
   'tenant_activity_logs',
+  'property_documents',
+  'property_activity_logs',
 ]);
 
 let idSequence = 0;

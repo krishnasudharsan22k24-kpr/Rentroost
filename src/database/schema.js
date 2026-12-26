@@ -4,10 +4,12 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 9;
+export const LATEST_SCHEMA_VERSION = 10;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
+  PROPERTY_DOCUMENTS: 'property_documents',
+  PROPERTY_ACTIVITY_LOGS: 'property_activity_logs',
   FLATS: 'flats',
   TENANTS: 'tenants',
   TENANT_ASSIGNMENTS: 'tenant_assignments',
@@ -687,6 +689,103 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS idx_notification_history_scheduled_id ON notification_history(scheduled_notification_id);`,
       `CREATE INDEX IF NOT EXISTS idx_notification_history_status ON notification_history(status);`,
       `CREATE INDEX IF NOT EXISTS idx_notification_history_read ON notification_history(read_status);`,
+    ],
+  },
+  {
+    version: 10,
+    name: 'add_advanced_property_flat_documents_expenses_activity',
+    disableForeignKeys: true,
+    statements: [
+      `ALTER TABLE properties ADD COLUMN image_uri TEXT;`,
+      `ALTER TABLE properties ADD COLUMN gallery_uris_json TEXT;`,
+      `ALTER TABLE properties ADD COLUMN amenities TEXT;`,
+      `ALTER TABLE properties ADD COLUMN purchase_date TEXT;`,
+      `ALTER TABLE properties ADD COLUMN notes TEXT;`,
+      `CREATE INDEX IF NOT EXISTS idx_properties_type ON properties(property_type);`,
+      `CREATE TABLE IF NOT EXISTS flats_v10 (
+        id TEXT PRIMARY KEY NOT NULL,
+        property_id TEXT NOT NULL,
+        flat_number TEXT NOT NULL CHECK(length(trim(flat_number)) > 0),
+        block_wing TEXT,
+        floor_number INTEGER DEFAULT 0 CHECK(floor_number IS NULL OR floor_number >= 0),
+        flat_type TEXT,
+        furnishing_status TEXT,
+        monthly_rent REAL DEFAULT 0 CHECK(monthly_rent IS NULL OR monthly_rent >= 0),
+        security_deposit REAL DEFAULT 0 CHECK(security_deposit IS NULL OR security_deposit >= 0),
+        bedrooms INTEGER DEFAULT 1 CHECK(bedrooms IS NULL OR bedrooms >= 0),
+        bathrooms INTEGER DEFAULT 1 CHECK(bathrooms IS NULL OR bathrooms >= 0),
+        description TEXT,
+        notes TEXT,
+        status TEXT NOT NULL DEFAULT 'vacant' CHECK(lower(status) IN ('vacant', 'occupied', 'reserved', 'maintenance', 'under maintenance', 'under_maintenance', 'unavailable', 'inactive')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (property_id, flat_number),
+        FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE RESTRICT ON UPDATE CASCADE
+      );`,
+      `INSERT INTO flats_v10 (
+        id, property_id, flat_number, floor_number, monthly_rent, bedrooms, bathrooms,
+        description, status, created_at, updated_at
+      )
+      SELECT
+        id,
+        property_id,
+        flat_number,
+        floor_number,
+        monthly_rent,
+        bedrooms,
+        bathrooms,
+        description,
+        CASE
+          WHEN lower(trim(COALESCE(status, 'vacant'))) = 'occupied' THEN 'occupied'
+          WHEN lower(trim(COALESCE(status, 'vacant'))) = 'reserved' THEN 'reserved'
+          WHEN lower(trim(COALESCE(status, 'vacant'))) IN ('maintenance', 'under maintenance', 'under_maintenance') THEN 'maintenance'
+          WHEN lower(trim(COALESCE(status, 'vacant'))) IN ('unavailable', 'inactive') THEN 'inactive'
+          ELSE 'vacant'
+        END,
+        created_at,
+        updated_at
+      FROM flats;`,
+      `DROP TABLE flats;`,
+      `ALTER TABLE flats_v10 RENAME TO flats;`,
+      `CREATE INDEX IF NOT EXISTS idx_flats_property_id ON flats(property_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_flats_status ON flats(status);`,
+      `CREATE INDEX IF NOT EXISTS idx_flats_block_floor ON flats(property_id, block_wing, floor_number);`,
+      `ALTER TABLE expenses ADD COLUMN flat_id TEXT REFERENCES flats(id) ON DELETE SET NULL ON UPDATE CASCADE;`,
+      `ALTER TABLE expenses ADD COLUMN payment_method TEXT DEFAULT 'Cash';`,
+      `ALTER TABLE expenses ADD COLUMN dedupe_key TEXT;`,
+      `CREATE INDEX IF NOT EXISTS idx_expenses_property_id ON expenses(property_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_expenses_flat_id ON expenses(flat_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_expenses_dedupe_key ON expenses(dedupe_key);`,
+      `CREATE TABLE IF NOT EXISTS property_documents (
+        id TEXT PRIMARY KEY NOT NULL,
+        property_id TEXT NOT NULL,
+        document_type TEXT NOT NULL CHECK(document_type IN ('Ownership Document', 'Property Tax Receipt', 'Maintenance Record', 'Insurance Document', 'Other')),
+        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+        file_uri TEXT NOT NULL CHECK(length(trim(file_uri)) > 0),
+        file_name TEXT,
+        mime_type TEXT,
+        file_size INTEGER DEFAULT 0 CHECK(file_size IS NULL OR file_size >= 0),
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_property_documents_property_id ON property_documents(property_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_property_documents_type ON property_documents(document_type);`,
+      `CREATE TABLE IF NOT EXISTS property_activity_logs (
+        id TEXT PRIMARY KEY NOT NULL,
+        property_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+        description TEXT,
+        event_date TEXT NOT NULL,
+        dedupe_key TEXT UNIQUE,
+        metadata_json TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_property_activity_property_id ON property_activity_logs(property_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_property_activity_date ON property_activity_logs(event_date);`,
     ],
   },
 ];

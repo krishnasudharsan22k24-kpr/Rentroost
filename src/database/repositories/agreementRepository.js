@@ -767,6 +767,35 @@ export async function terminateAgreement(agreementId) {
       [nowIso, id],
       txn
     );
+
+    if (existing.flatId) {
+      const [otherActiveAsgn, otherActiveAgr] = await Promise.all([
+        queryFirst(
+          `SELECT id FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS}
+           WHERE flat_id = ? AND LOWER(status) = 'active' LIMIT 1;`,
+          [existing.flatId],
+          txn
+        ),
+        queryFirst(
+          `SELECT id FROM ${TABLE_NAMES.AGREEMENTS}
+           WHERE flat_id = ? AND id != ?
+             AND LOWER(COALESCE(status, 'active')) IN ('active', 'expiring soon', 'expiring_soon')
+             AND date(end_date) >= date('now', 'localtime')
+           LIMIT 1;`,
+          [existing.flatId, id],
+          txn
+        ),
+      ]);
+      if (!otherActiveAsgn && !otherActiveAgr) {
+        await runStatement(
+          `UPDATE ${TABLE_NAMES.FLATS}
+           SET status = 'vacant', updated_at = ?
+           WHERE id = ? AND LOWER(COALESCE(status, 'vacant')) IN ('occupied', 'reserved');`,
+          [nowIso, existing.flatId],
+          txn
+        );
+      }
+    }
   });
 
   return getAgreementById(id);

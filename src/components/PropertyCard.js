@@ -1,4 +1,4 @@
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import CustomButton from './CustomButton';
 import StatusBadge from './StatusBadge';
@@ -7,7 +7,7 @@ import { formatINR } from '../utils/formatters';
 
 /**
  * Reusable property summary card displaying unit occupancy, INR rental total,
- * occupancy progress indicator, and View Details navigation action.
+ * occupancy progress indicator, optional cover thumbnail, and View Details navigation action.
  */
 export default function PropertyCard({ property = {}, onPressDetails, style }) {
   const {
@@ -15,27 +15,37 @@ export default function PropertyCard({ property = {}, onPressDetails, style }) {
     address = '',
     city = '',
     propertyType = '',
+    imageUri = '',
     totalFlats = 0,
+    effectiveTotalFlats,
     occupiedFlats = 0,
+    reservedFlats = 0,
     vacantFlats,
     monthlyRentalValue = 0,
   } = property;
 
-  const safeTotal = Math.max(0, Number(totalFlats) || 0);
+  const safeTotal = Math.max(0, Number(effectiveTotalFlats ?? totalFlats) || 0);
   const safeOccupied = Math.min(safeTotal, Math.max(0, Number(occupiedFlats) || 0));
+  const safeReserved = Math.max(0, Number(reservedFlats) || 0);
   const safeVacant =
     vacantFlats !== undefined
       ? Math.max(0, Number(vacantFlats) || 0)
-      : Math.max(0, safeTotal - safeOccupied);
+      : Math.max(0, safeTotal - safeOccupied - safeReserved);
 
   const occupancyPercent =
-    safeTotal > 0 ? Math.round((safeOccupied / safeTotal) * 100) : 0;
+    property.occupancyPercentage !== undefined
+      ? Math.max(0, Number(property.occupancyPercentage) || 0)
+      : safeTotal > 0
+      ? Math.round((safeOccupied / safeTotal) * 100)
+      : 0;
 
   const occupancyStatus =
     safeTotal === 0
-      ? 'Inactive'
-      : safeVacant === 0
+      ? 'Unavailable'
+      : safeVacant === 0 && safeReserved === 0
       ? 'Occupied'
+      : safeReserved > 0 && safeVacant === 0 && safeOccupied === 0
+      ? 'Reserved'
       : 'Vacant';
 
   const fullLocation = [address, city].filter(Boolean).join(', ') || 'Address not specified';
@@ -50,9 +60,18 @@ export default function PropertyCard({ property = {}, onPressDetails, style }) {
       accessibilityLabel={`${name}, ${fullLocation}`}
     >
       <View style={styles.headerRow}>
-        <View style={styles.iconBox}>
-          <Ionicons name="business-outline" size={22} color={COLORS.primaryNavy} />
-        </View>
+        {imageUri ? (
+          <Image
+            source={{ uri: imageUri }}
+            style={styles.thumbnail}
+            resizeMode="cover"
+            accessibilityLabel={`${name} photo`}
+          />
+        ) : (
+          <View style={styles.iconBox}>
+            <Ionicons name="business-outline" size={22} color={COLORS.primaryNavy} />
+          </View>
+        )}
 
         <View style={styles.titleBlock}>
           <Text style={styles.propertyName} numberOfLines={1}>
@@ -74,9 +93,14 @@ export default function PropertyCard({ property = {}, onPressDetails, style }) {
         <StatusBadge status={occupancyStatus} size="sm" />
       </View>
 
-      {propertyType ? (
-        <Text style={styles.propertyTypeText}>{propertyType}</Text>
-      ) : null}
+      <View style={styles.typeStrip}>
+        {propertyType ? (
+          <Text style={styles.propertyTypeText}>{propertyType}</Text>
+        ) : null}
+        {safeReserved > 0 ? (
+          <Text style={styles.reservedChip}>{safeReserved} Reserved</Text>
+        ) : null}
+      </View>
 
       <View style={styles.metricsStrip}>
         <View style={styles.metricCell}>
@@ -149,6 +173,28 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primaryNavySoft,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  thumbnail: {
+    width: 48,
+    height: 48,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  typeStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.MD,
+  },
+  reservedChip: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.primaryNavy,
+    backgroundColor: COLORS.primaryNavySoft,
+    paddingHorizontal: SPACING.SM,
+    paddingVertical: 2,
+    borderRadius: RADIUS.pill,
   },
   titleBlock: {
     flex: 1,

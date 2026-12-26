@@ -8,8 +8,34 @@ import {
 } from '../databaseOperations';
 import { TABLE_NAMES } from '../schema';
 import { validateFlatForm } from '../../utils/validators';
+import { recordPropertyActivity } from './propertyActivityRepository';
 
-const ALLOWED_UNASSIGNED_STATUSES = ['vacant', 'maintenance', 'inactive'];
+const ALLOWED_UNASSIGNED_STATUSES = [
+  'vacant',
+  'reserved',
+  'maintenance',
+  'under_maintenance',
+  'under maintenance',
+  'unavailable',
+  'inactive',
+];
+
+function normalizeFlatStatusToken(status = 'vacant') {
+  const normalized = String(status || 'vacant').trim().toLowerCase();
+  if (normalized === 'occupied') return 'occupied';
+  if (normalized === 'reserved') return 'reserved';
+  if (
+    normalized === 'maintenance' ||
+    normalized === 'under_maintenance' ||
+    normalized === 'under maintenance'
+  ) {
+    return 'maintenance';
+  }
+  if (normalized === 'unavailable' || normalized === 'inactive') {
+    return 'inactive';
+  }
+  return 'vacant';
+}
 
 const FLAT_SELECT = `
   SELECT
@@ -17,10 +43,24 @@ const FLAT_SELECT = `
     p.property_name AS property_name,
     ta.id AS active_assignment_id,
     ta.tenant_id AS active_tenant_id,
+    t.status AS active_tenant_status,
+    t.joining_date AS tenant_joining_date,
+    t.expected_move_out_date AS tenant_expected_move_out_date,
+    a.id AS active_agreement_id,
+    a.start_date AS agreement_start_date,
+    a.end_date AS agreement_end_date,
     COALESCE(t.full_name, ag_t.full_name) AS tenant_name,
     CASE
+      WHEN ta.id IS NOT NULL AND LOWER(COALESCE(t.status, 'active')) = 'upcoming' THEN 'reserved'
       WHEN ta.id IS NOT NULL THEN 'occupied'
+      WHEN a.id IS NOT NULL AND date(COALESCE(a.end_date, '9999-12-31')) >= date('now', 'localtime') THEN
+        CASE
+          WHEN LOWER(COALESCE(f.status, 'vacant')) = 'reserved' THEN 'reserved'
+          ELSE 'occupied'
+        END
       WHEN LOWER(COALESCE(f.status, 'vacant')) = 'occupied' THEN 'vacant'
+      WHEN LOWER(COALESCE(f.status, 'vacant')) IN ('under_maintenance', 'under maintenance', 'maintenance') THEN 'maintenance'
+      WHEN LOWER(COALESCE(f.status, 'vacant')) IN ('unavailable', 'inactive') THEN 'inactive'
       ELSE LOWER(COALESCE(f.status, 'vacant'))
     END AS resolved_status
   FROM ${TABLE_NAMES.FLATS} f
@@ -30,7 +70,18 @@ const FLAT_SELECT = `
   LEFT JOIN ${TABLE_NAMES.TENANTS} t
     ON t.id = ta.tenant_id
   LEFT JOIN ${TABLE_NAMES.AGREEMENTS} a
-    ON a.flat_id = f.id AND LOWER(a.status) = 'active'
+    ON a.id = (
+      SELECT ag2.id
+      FROM ${TABLE_NAMES.AGREEMENTS} ag2
+      LEFT JOIN ${TABLE_NAMES.TENANTS} ag2_t ON ag2_t.id = ag2.tenant_id
+      LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ag2_ta ON ag2_ta.id = ag2.tenant_assignment_id
+      WHERE ag2.flat_id = f.id
+        AND LOWER(COALESCE(ag2.status, 'active')) IN ('active', 'expiring soon', 'expiring_soon')
+        AND LOWER(COALESCE(ag2_t.status, 'active')) NOT IN ('vacated', 'inactive')
+        AND LOWER(COALESCE(ag2_ta.status, 'active')) = 'active'
+      ORDER BY date(ag2.end_date) DESC, datetime(ag2.created_at) DESC
+      LIMIT 1
+    )
   LEFT JOIN ${TABLE_NAMES.TENANTS} ag_t
     ON ag_t.id = a.tenant_id
 `;
@@ -52,10 +103,23 @@ function buildStatusWhereClause(status = 'All', params = []) {
     return null;
   }
   if (normalized === 'occupied') {
-    return 'ta.id IS NOT NULL';
+    return "((ta.id IS NOT NULL AND LOWER(COALESCE(t.status, 'active')) != 'upcoming') OR (ta.id IS NULL AND a.id IS NOT NULL AND date(COALESCE(a.end_date, '9999-12-31')) >= date('now', 'localtime') AND LOWER(COALESCE(f.status, 'vacant')) != 'reserved'))";
+  }
+  if (normalized === 'reserved') {
+    return "((ta.id IS NOT NULL AND LOWER(COALESCE(t.status, 'active')) = 'upcoming') OR (ta.id IS NULL AND (a.id IS NULL OR date(COALESCE(a.end_date, '9999-12-31')) < date('now', 'localtime') OR LOWER(COALESCE(f.status, 'vacant')) = 'reserved') AND LOWER(COALESCE(f.status, 'vacant')) = 'reserved'))";
+  }
+  if (
+    normalized === 'maintenance' ||
+    normalized === 'under maintenance' ||
+    normalized === 'under_maintenance'
+  ) {
+    return "ta.id IS NULL AND (a.id IS NULL OR date(COALESCE(a.end_date, '9999-12-31')) < date('now', 'localtime')) AND LOWER(COALESCE(f.status, 'vacant')) IN ('maintenance', 'under_maintenance', 'under maintenance')";
+  }
+  if (normalized === 'unavailable' || normalized === 'inactive') {
+    return "ta.id IS NULL AND (a.id IS NULL OR date(COALESCE(a.end_date, '9999-12-31')) < date('now', 'localtime')) AND LOWER(COALESCE(f.status, 'vacant')) IN ('inactive', 'unavailable')";
   }
   if (normalized === 'vacant') {
-    return "ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied')";
+    return "ta.id IS NULL AND (a.id IS NULL OR date(COALESCE(a.end_date, '9999-12-31')) < date('now', 'localtime')) AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied')";
   }
   params.push(normalized);
   return "ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) = ?";
@@ -69,8 +133,17 @@ function formatValidationMessage(errors = {}) {
 function formatStatusLabel(status = 'vacant') {
   const normalized = String(status || 'vacant').trim().toLowerCase();
   if (normalized === 'occupied') return 'Occupied';
-  if (normalized === 'maintenance') return 'Maintenance';
-  if (normalized === 'inactive') return 'Inactive';
+  if (normalized === 'reserved') return 'Reserved';
+  if (
+    normalized === 'maintenance' ||
+    normalized === 'under_maintenance' ||
+    normalized === 'under maintenance'
+  ) {
+    return 'Under Maintenance';
+  }
+  if (normalized === 'unavailable' || normalized === 'inactive') {
+    return 'Unavailable';
+  }
   return 'Vacant';
 }
 
@@ -85,16 +158,22 @@ function normalizeFlatPayload(input = {}, fallback = {}) {
 
   const propertyId = String(pick('propertyId', 'property_id', '')).trim();
   const flatNumber = String(pick('flatNumber', 'flat_number', '')).trim();
+  const blockWing = String(pick('blockWing', 'block_wing', '')).trim();
   const floorNumberRaw = pick('floorNumber', 'floor_number', '');
+  const flatType = String(pick('flatType', 'flat_type', '')).trim();
+  const furnishingStatus = String(pick('furnishingStatus', 'furnishing_status', '')).trim();
   const monthlyRentRaw = pick('monthlyRent', 'monthly_rent', '');
+  const securityDepositRaw = pick('securityDeposit', 'security_deposit', 0);
   const bedroomsRaw = pick('bedrooms', 'bedrooms', '');
   const bathroomsRaw = pick('bathrooms', 'bathrooms', '');
   const description = String(pick('description', 'description', '')).trim();
+  const notes = String(pick('notes', 'notes', '')).trim();
 
   const validation = validateFlatForm({
     flatNumber,
     floorNumber: floorNumberRaw,
     monthlyRent: monthlyRentRaw,
+    securityDeposit: securityDepositRaw,
     bedrooms: bedroomsRaw,
     bathrooms: bathroomsRaw,
     description,
@@ -109,11 +188,16 @@ function normalizeFlatPayload(input = {}, fallback = {}) {
   return {
     property_id: propertyId,
     flat_number: flatNumber,
+    block_wing: blockWing,
     floor_number: Number(floorNumberRaw),
+    flat_type: flatType,
+    furnishing_status: furnishingStatus,
     monthly_rent: Number(monthlyRentRaw),
+    security_deposit: Math.max(0, Number(securityDepositRaw) || 0),
     bedrooms: Number(bedroomsRaw),
     bathrooms: Number(bathroomsRaw),
     description,
+    notes,
   };
 }
 
@@ -124,22 +208,37 @@ export function mapFlatRow(row) {
   if (!row) return null;
 
   const effectiveStatus = row.resolved_status ?? row.status ?? 'vacant';
+  const tenantStatusLower = String(row.active_tenant_status || '').toLowerCase();
 
   return {
     id: row.id,
     propertyId: row.property_id,
     propertyName: row.property_name || '',
     flatNumber: row.flat_number || '',
+    blockWing: row.block_wing || '',
     floorNumber: Math.max(0, Number(row.floor_number) || 0),
+    flatType: row.flat_type || '',
+    furnishingStatus: row.furnishing_status || '',
     monthlyRent: Math.max(0, Number(row.monthly_rent) || 0),
+    securityDeposit: Math.max(0, Number(row.security_deposit) || 0),
     bedrooms: Math.max(0, Number(row.bedrooms) || 0),
     bathrooms: Math.max(0, Number(row.bathrooms) || 0),
     description: row.description || '',
+    notes: row.notes || '',
     status: formatStatusLabel(effectiveStatus),
-    rawStatus: String(effectiveStatus).toLowerCase(),
+    rawStatus: normalizeFlatStatusToken(effectiveStatus),
     tenantId: row.active_tenant_id || '',
     tenantName: row.tenant_name || '',
+    tenantStatus: tenantStatusLower,
+    tenantJoiningDate: row.tenant_joining_date || '',
+    expectedMoveOutDate: row.tenant_expected_move_out_date || '',
     activeAssignmentId: row.active_assignment_id || '',
+    activeAgreementId: row.active_agreement_id || '',
+    agreementStartDate: row.agreement_start_date || '',
+    agreementEndDate: row.agreement_end_date || '',
+    hasUpcomingMoveIn: tenantStatusLower === 'upcoming',
+    hasUpcomingMoveOut:
+      tenantStatusLower === 'notice_period' || Boolean(row.tenant_expected_move_out_date),
     createdAt: row.created_at || '',
     updatedAt: row.updated_at || '',
   };
@@ -153,14 +252,14 @@ export async function createFlat(flatInput = {}) {
   const normalized = normalizeFlatPayload(flatInput);
   const propertyId = assertValidId(normalized.property_id, 'property ID');
 
-  const requestedStatus = String(flatInput.status || 'vacant').trim().toLowerCase();
-  if (requestedStatus === 'occupied') {
+  const requestedStatusRaw = String(flatInput.status || 'vacant').trim().toLowerCase();
+  if (requestedStatusRaw === 'occupied') {
     throw new Error(
       'Flats cannot be marked occupied without an active tenant assignment.'
     );
   }
-  const safeStatus = ALLOWED_UNASSIGNED_STATUSES.includes(requestedStatus)
-    ? requestedStatus
+  const safeStatus = ALLOWED_UNASSIGNED_STATUSES.includes(requestedStatusRaw)
+    ? normalizeFlatStatusToken(requestedStatusRaw)
     : 'vacant';
 
   const id = generateId('flat');
@@ -216,7 +315,24 @@ export async function createFlat(flatInput = {}) {
     );
   });
 
-  return getFlatById(id);
+  const createdFlat = await getFlatById(id);
+  if (createdFlat) {
+    const unitLabel = createdFlat.blockWing
+      ? `${createdFlat.blockWing} - ${createdFlat.flatNumber}`
+      : `Flat ${createdFlat.flatNumber}`;
+    await recordPropertyActivity({
+      propertyId: createdFlat.propertyId,
+      eventType: 'flat_added',
+      title: `Unit ${unitLabel} Added`,
+      description: `Floor ${createdFlat.floorNumber} • Monthly Rent ₹${Math.round(
+        createdFlat.monthlyRent
+      )}.`,
+      eventDate: nowIso.slice(0, 10),
+      dedupeKey: `flat_added:${createdFlat.id}`,
+      metadata: { flatId: createdFlat.id },
+    });
+  }
+  return createdFlat;
 }
 
 /**
@@ -395,25 +511,47 @@ export async function updateFlat(flatId, updates = {}) {
 
     let nextStatus = existing.rawStatus || 'vacant';
     if (updates.status !== undefined) {
-      const requestedStatus = String(updates.status || '').trim().toLowerCase();
-      if (requestedStatus !== nextStatus) {
-        if (requestedStatus === 'occupied') {
-          const activeAssignment = await queryFirst(
-            `SELECT id FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS} WHERE flat_id = ? AND LOWER(status) = 'active' LIMIT 1;`,
+      const requestedStatusRaw = String(updates.status || '').trim().toLowerCase();
+      const normalizedTargetStatus = normalizeFlatStatusToken(requestedStatusRaw);
+      if (normalizedTargetStatus !== nextStatus) {
+        const [activeAssignment, activeAgreement] = await Promise.all([
+          queryFirst(
+            `SELECT id FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS}
+             WHERE flat_id = ? AND LOWER(status) = 'active' LIMIT 1;`,
             [id],
             txn
-          );
-          if (!activeAssignment) {
+          ),
+          queryFirst(
+            `SELECT ag2.id, ag2.agreement_number
+             FROM ${TABLE_NAMES.AGREEMENTS} ag2
+             LEFT JOIN ${TABLE_NAMES.TENANTS} ag2_t ON ag2_t.id = ag2.tenant_id
+             LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ag2_ta ON ag2_ta.id = ag2.tenant_assignment_id
+             WHERE ag2.flat_id = ?
+               AND LOWER(COALESCE(ag2.status, 'active')) IN ('active', 'expiring soon', 'expiring_soon')
+               AND LOWER(COALESCE(ag2_t.status, 'active')) NOT IN ('vacated', 'inactive')
+               AND LOWER(COALESCE(ag2_ta.status, 'active')) = 'active'
+               AND date(ag2.end_date) >= date('now', 'localtime')
+             LIMIT 1;`,
+            [id],
+            txn
+          ),
+        ]);
+
+        if (normalizedTargetStatus === 'occupied') {
+          if (!activeAssignment && !activeAgreement) {
             throw new Error(
-              'Flats cannot be marked occupied without an active tenant assignment.'
+              'Flats cannot be marked occupied without an active tenant assignment or rental agreement.'
             );
           }
-        }
-        if (
-          requestedStatus === 'occupied' ||
-          ALLOWED_UNASSIGNED_STATUSES.includes(requestedStatus)
-        ) {
-          nextStatus = requestedStatus;
+          nextStatus = 'occupied';
+        } else if (activeAssignment || activeAgreement) {
+          throw new Error(
+            `Cannot mark Flat "${existing.flatNumber}" as ${formatStatusLabel(
+              normalizedTargetStatus
+            )} while an active tenant assignment or active rental agreement exists.`
+          );
+        } else if (ALLOWED_UNASSIGNED_STATUSES.includes(requestedStatusRaw)) {
+          nextStatus = normalizedTargetStatus;
         }
       }
     }
@@ -436,22 +574,32 @@ export async function updateFlat(flatId, updates = {}) {
       `UPDATE ${TABLE_NAMES.FLATS}
        SET property_id = ?,
            flat_number = ?,
+           block_wing = ?,
            floor_number = ?,
+           flat_type = ?,
+           furnishing_status = ?,
            monthly_rent = ?,
+           security_deposit = ?,
            bedrooms = ?,
            bathrooms = ?,
            description = ?,
+           notes = ?,
            status = ?,
            updated_at = ?
        WHERE id = ?;`,
       [
         targetPropertyId,
         normalized.flat_number,
+        normalized.block_wing,
         normalized.floor_number,
+        normalized.flat_type,
+        normalized.furnishing_status,
         normalized.monthly_rent,
+        normalized.security_deposit,
         normalized.bedrooms,
         normalized.bathrooms,
         normalized.description,
+        normalized.notes,
         nextStatus,
         nowIso,
         id,
@@ -460,7 +608,24 @@ export async function updateFlat(flatId, updates = {}) {
     );
   });
 
-  return getFlatById(id);
+  const updatedFlat = await getFlatById(id);
+  if (updatedFlat) {
+    const unitLabel = updatedFlat.blockWing
+      ? `${updatedFlat.blockWing} - ${updatedFlat.flatNumber}`
+      : `Flat ${updatedFlat.flatNumber}`;
+    await recordPropertyActivity({
+      propertyId: updatedFlat.propertyId,
+      eventType: 'flat_updated',
+      title: `Unit ${unitLabel} Updated`,
+      description: `Status: ${updatedFlat.status} • Rent ₹${Math.round(
+        updatedFlat.monthlyRent
+      )}.`,
+      eventDate: new Date().toISOString().slice(0, 10),
+      dedupeKey: `flat_updated:${updatedFlat.id}:${updatedFlat.updatedAt}`,
+      metadata: { flatId: updatedFlat.id },
+    });
+  }
+  return updatedFlat;
 }
 
 /**
@@ -500,8 +665,10 @@ export async function deleteFlat(flatId) {
           txn
         ),
         queryFirst(
-          `SELECT COUNT(*) AS count FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} WHERE flat_id = ?;`,
-          [id],
+          `SELECT
+             (SELECT COUNT(*) FROM ${TABLE_NAMES.EXPENSES} WHERE flat_id = ?) +
+             (SELECT COUNT(*) FROM ${TABLE_NAMES.MAINTENANCE_EXPENSES} WHERE flat_id = ?) AS count;`,
+          [id, id],
           txn
         ),
       ]);
@@ -566,20 +733,51 @@ export async function getFlatStatistics(propertyId = null) {
   const row = await queryFirst(
     `SELECT
        COUNT(*) AS total_flats,
-       COALESCE(SUM(CASE WHEN ta.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS occupied_flats,
-       COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied') THEN 1 ELSE 0 END), 0) AS vacant_flats,
-       COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(f.status) = 'maintenance' THEN 1 ELSE 0 END), 0) AS maintenance_flats,
-       COALESCE(SUM(CASE WHEN ta.id IS NULL AND LOWER(f.status) = 'inactive' THEN 1 ELSE 0 END), 0) AS inactive_flats,
-       COALESCE(SUM(CASE WHEN LOWER(COALESCE(f.status, 'vacant')) != 'inactive' THEN COALESCE(f.monthly_rent, 0) ELSE 0 END), 0) AS expected_monthly_rent
+       COALESCE(SUM(CASE
+         WHEN (ta.id IS NOT NULL AND LOWER(COALESCE(t.status, 'active')) != 'upcoming')
+           OR (ta.id IS NULL AND a.id IS NOT NULL AND LOWER(COALESCE(f.status, 'vacant')) != 'reserved')
+         THEN 1 ELSE 0 END), 0) AS occupied_flats,
+       COALESCE(SUM(CASE
+         WHEN (ta.id IS NOT NULL AND LOWER(COALESCE(t.status, 'active')) = 'upcoming')
+           OR (ta.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) = 'reserved')
+         THEN 1 ELSE 0 END), 0) AS reserved_flats,
+       COALESCE(SUM(CASE
+         WHEN ta.id IS NULL AND a.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('vacant', 'occupied')
+         THEN 1 ELSE 0 END), 0) AS vacant_flats,
+       COALESCE(SUM(CASE
+         WHEN ta.id IS NULL AND a.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('maintenance', 'under_maintenance', 'under maintenance')
+         THEN 1 ELSE 0 END), 0) AS maintenance_flats,
+       COALESCE(SUM(CASE
+         WHEN ta.id IS NULL AND a.id IS NULL AND LOWER(COALESCE(f.status, 'vacant')) IN ('inactive', 'unavailable')
+         THEN 1 ELSE 0 END), 0) AS inactive_flats,
+       COALESCE(SUM(CASE
+         WHEN LOWER(COALESCE(f.status, 'vacant')) NOT IN ('inactive', 'unavailable')
+         THEN COALESCE(f.monthly_rent, 0) ELSE 0 END), 0) AS expected_monthly_rent
      FROM ${TABLE_NAMES.FLATS} f
      LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta
        ON ta.flat_id = f.id AND LOWER(ta.status) = 'active'
+     LEFT JOIN ${TABLE_NAMES.TENANTS} t
+       ON t.id = ta.tenant_id
+     LEFT JOIN ${TABLE_NAMES.AGREEMENTS} a
+       ON a.id = (
+         SELECT ag2.id
+         FROM ${TABLE_NAMES.AGREEMENTS} ag2
+         LEFT JOIN ${TABLE_NAMES.TENANTS} ag2_t ON ag2_t.id = ag2.tenant_id
+         LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ag2_ta ON ag2_ta.id = ag2.tenant_assignment_id
+         WHERE ag2.flat_id = f.id
+           AND LOWER(COALESCE(ag2.status, 'active')) IN ('active', 'expiring soon', 'expiring_soon')
+           AND LOWER(COALESCE(ag2_t.status, 'active')) NOT IN ('vacated', 'inactive')
+           AND LOWER(COALESCE(ag2_ta.status, 'active')) = 'active'
+           AND date(COALESCE(ag2.end_date, '9999-12-31')) >= date('now', 'localtime')
+         LIMIT 1
+       )
      ${whereSql};`,
     params
   );
 
   const totalFlats = Number(row?.total_flats) || 0;
   const occupiedFlats = Number(row?.occupied_flats) || 0;
+  const reservedFlats = Number(row?.reserved_flats) || 0;
   const vacantFlats = Number(row?.vacant_flats) || 0;
   const maintenanceFlats = Number(row?.maintenance_flats) || 0;
   const inactiveFlats = Number(row?.inactive_flats) || 0;
@@ -590,11 +788,55 @@ export async function getFlatStatistics(propertyId = null) {
   return {
     totalFlats,
     occupiedFlats,
+    reservedFlats,
     vacantFlats,
     maintenanceFlats,
     inactiveFlats,
+    unavailableFlats: inactiveFlats,
     expectedMonthlyRent,
     monthlyRentalValue: expectedMonthlyRent,
     occupancyPercentage,
   };
+}
+
+/**
+ * Groups flats by block/wing and floor number for structured building visualization.
+ */
+export function groupFlatsByBlockAndFloor(flats = []) {
+  const groupsMap = new Map();
+
+  for (const flat of flats || []) {
+    const block = String(flat.blockWing || '').trim();
+    const floorNum = Math.max(0, Number(flat.floorNumber) || 0);
+    const key = `${block || '__MAIN__'}::${floorNum}`;
+    const floorLabel = floorNum === 0 ? 'Ground Floor' : `Floor ${floorNum}`;
+    const title = block ? `${block} • ${floorLabel}` : floorLabel;
+
+    if (!groupsMap.has(key)) {
+      groupsMap.set(key, {
+        key,
+        title,
+        blockWing: block,
+        floorNumber: floorNum,
+        flats: [],
+      });
+    }
+    groupsMap.get(key).flats.push(flat);
+  }
+
+  return Array.from(groupsMap.values())
+    .map((group) => ({
+      ...group,
+      flats: [...group.flats].sort((a, b) =>
+        String(a.flatNumber || '').localeCompare(String(b.flatNumber || ''), undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        })
+      ),
+    }))
+    .sort((a, b) => {
+      const blockCmp = String(a.blockWing || '').localeCompare(String(b.blockWing || ''));
+      if (blockCmp !== 0) return blockCmp;
+      return a.floorNumber - b.floorNumber;
+    });
 }

@@ -23,13 +23,21 @@ import {
   getFlatStatistics,
   getPropertyById,
   getPropertyMaintenanceSummary,
+  groupFlatsByBlockAndFloor,
   searchFlats,
 } from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
 import { formatINR } from '../utils/formatters';
 
-const FILTER_OPTIONS = ['All', 'Occupied', 'Vacant'];
+const FILTER_OPTIONS = [
+  'All',
+  'Occupied',
+  'Vacant',
+  'Reserved',
+  'Under Maintenance',
+  'Unavailable',
+];
 
 /**
  * SQLite-backed flat management screen for a selected property.
@@ -59,6 +67,7 @@ export default function FlatManagementScreen({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
+  const [groupByFloor, setGroupByFloor] = useState(true);
   const [loading, setLoading] = useState(!isControlledFlats && Boolean(propertyId));
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -310,6 +319,10 @@ export default function FlatManagementScreen({
             <View style={styles.capacityRow}>
               <Text style={styles.capacityMeta}>
                 {flatStats.occupiedFlats} Occupied • {flatStats.vacantFlats} Vacant
+                {flatStats.reservedFlats > 0 ? ` • ${flatStats.reservedFlats} Reserved` : ''}
+                {flatStats.maintenanceFlats > 0
+                  ? ` • ${flatStats.maintenanceFlats} Maint`
+                  : ''}
               </Text>
               <Text style={styles.capacityRent}>
                 {formatINR(flatStats.expectedMonthlyRent)}/mo
@@ -331,7 +344,11 @@ export default function FlatManagementScreen({
         />
 
         {/* Occupancy Filter Chips */}
-        <View style={styles.filterRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+        >
           {FILTER_OPTIONS.map((option) => {
             const selected = activeFilter === option;
             return (
@@ -355,7 +372,7 @@ export default function FlatManagementScreen({
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
 
         <CustomButton
           title={isAtCapacity ? 'Add Flat (Capacity Full)' : 'Add Flat'}
@@ -375,118 +392,160 @@ export default function FlatManagementScreen({
         <SectionHeader
           title="Flats List"
           subtitle={`${flatsList.length} ${flatsList.length === 1 ? 'flat' : 'flats'}`}
+          actionLabel={groupByFloor ? 'Ungroup' : 'Group Floor/Block'}
+          onActionPress={() => setGroupByFloor((prev) => !prev)}
         />
 
         {loading ? (
           <LoadingIndicator message="Loading saved flats..." />
         ) : flatsList.length > 0 ? (
-          flatsList.map((flat, index) => {
-            const occupancyStatus =
-              flat.status || (flat.tenantName ? 'Occupied' : 'Vacant');
-            const floorText =
-              Number(flat.floorNumber) === 0
-                ? 'Ground Floor'
-                : `Floor ${flat.floorNumber ?? '—'}`;
-            const unitSpec = [
-              flat.bedrooms !== undefined ? `${flat.bedrooms} BHK` : null,
-              flat.bathrooms !== undefined ? `${flat.bathrooms} Bath` : null,
-            ]
-              .filter(Boolean)
-              .join(' • ');
-
-            return (
-              <View key={flat.id || `flat-${index}`} style={styles.flatCard}>
-                <View style={styles.flatTopRow}>
-                  <View style={styles.flatIdentity}>
-                    <View style={styles.flatIconBox}>
-                      <Ionicons name="home-outline" size={18} color={COLORS.primaryNavy} />
-                    </View>
-                    <View style={styles.flatTitleWrap}>
-                      <Text style={styles.flatNumber}>Flat {flat.flatNumber}</Text>
-                      <Text style={styles.floorLabel}>
-                        {unitSpec ? `${floorText} • ${unitSpec}` : floorText}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <StatusBadge status={occupancyStatus} size="sm" />
-                </View>
-
-                <View style={styles.flatBottomRow}>
-                  <View style={styles.tenantWrap}>
-                    <Text style={styles.metaCaption}>Tenant</Text>
-                    <Text style={styles.tenantName} numberOfLines={1}>
-                      {flat.tenantName || 'Vacant — No tenant assigned'}
-                    </Text>
-                  </View>
-
-                  <View style={styles.rentWrap}>
-                    <Text style={styles.metaCaption}>Monthly Rent</Text>
-                    <Text style={styles.rentAmount}>
-                      {formatINR(flat.monthlyRent)}
-                    </Text>
-                  </View>
-                </View>
-
-                {flat.description ? (
-                  <Text style={styles.flatDescription} numberOfLines={2}>
-                    {flat.description}
+          (groupByFloor
+            ? groupFlatsByBlockAndFloor(flatsList)
+            : [{ key: '__ALL__', title: '', flats: flatsList }]
+          ).map((group) => (
+            <View key={group.key}>
+              {group.title ? (
+                <View style={styles.groupHeaderRow}>
+                  <Text style={styles.groupHeaderTitle}>{group.title}</Text>
+                  <Text style={styles.groupHeaderCount}>
+                    {group.flats.length} {group.flats.length === 1 ? 'unit' : 'units'}
                   </Text>
-                ) : null}
+                </View>
+              ) : null}
 
-                {flat.id ? (
-                  <TouchableOpacity
-                    style={styles.flatMaintBar}
-                    onPress={() =>
-                      navigation?.navigate(STACK_ROUTES.MAINTENANCE_HISTORY, {
-                        propertyId,
-                        flatId: flat.id,
-                      })
-                    }
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Maintenance summary for Flat ${flat.flatNumber}`}
-                  >
-                    <Text style={styles.flatMaintText}>
-                      Maintenance:{' '}
-                      {(flatMaintMap[flat.id]?.totalRequests || 0) === 0
-                        ? '0 requests'
-                        : `${flatMaintMap[flat.id].totalRequests} req (${flatMaintMap[flat.id].pendingCount} open • ${flatMaintMap[flat.id].completedCount} done) • ${formatINR(flatMaintMap[flat.id].totalActualExpenses)}`}
-                    </Text>
-                    <Text style={styles.flatMaintLink}>History</Text>
-                  </TouchableOpacity>
-                ) : null}
+              {group.flats.map((flat, index) => {
+                const occupancyStatus =
+                  flat.status || (flat.tenantName ? 'Occupied' : 'Vacant');
+                const floorText =
+                  Number(flat.floorNumber) === 0
+                    ? 'Ground Floor'
+                    : `Floor ${flat.floorNumber ?? '—'}`;
+                const unitSpec = [
+                  flat.blockWing || null,
+                  flat.flatType || null,
+                  flat.bedrooms !== undefined ? `${flat.bedrooms} BHK` : null,
+                  flat.bathrooms !== undefined ? `${flat.bathrooms} Bath` : null,
+                  flat.furnishingStatus || null,
+                ]
+                  .filter(Boolean)
+                  .join(' • ');
 
-                {flat.id ? (
-                  <View style={styles.flatActionsRow}>
-                    <CustomButton
-                      title="Edit Flat"
-                      variant="outlined"
-                      leftIcon={
-                        <Ionicons
-                          name="create-outline"
-                          size={16}
-                          color={COLORS.primaryNavy}
+                return (
+                  <View key={flat.id || `flat-${index}`} style={styles.flatCard}>
+                    <View style={styles.flatTopRow}>
+                      <View style={styles.flatIdentity}>
+                        <View style={styles.flatIconBox}>
+                          <Ionicons name="home-outline" size={18} color={COLORS.primaryNavy} />
+                        </View>
+                        <View style={styles.flatTitleWrap}>
+                          <Text style={styles.flatNumber}>Flat {flat.flatNumber}</Text>
+                          <Text style={styles.floorLabel}>
+                            {unitSpec ? `${floorText} • ${unitSpec}` : floorText}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <StatusBadge status={occupancyStatus} size="sm" />
+                    </View>
+
+                    <View style={styles.flatBottomRow}>
+                      <View style={styles.tenantWrap}>
+                        <Text style={styles.metaCaption}>Tenant</Text>
+                        <Text style={styles.tenantName} numberOfLines={1}>
+                          {flat.tenantName ||
+                            (occupancyStatus === 'Reserved'
+                              ? 'Reserved unit'
+                              : occupancyStatus === 'Under Maintenance'
+                              ? 'Under maintenance'
+                              : occupancyStatus === 'Unavailable'
+                              ? 'Temporarily unavailable'
+                              : 'Vacant — No tenant assigned')}
+                        </Text>
+                        {flat.hasUpcomingMoveIn && flat.tenantJoiningDate ? (
+                          <Text style={styles.moveNoticeText}>
+                            Upcoming move-in: {flat.tenantJoiningDate}
+                          </Text>
+                        ) : flat.hasUpcomingMoveOut && flat.expectedMoveOutDate ? (
+                          <Text style={styles.moveOutNoticeText}>
+                            Upcoming move-out: {flat.expectedMoveOutDate}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.rentWrap}>
+                        <Text style={styles.metaCaption}>Monthly Rent</Text>
+                        <Text style={styles.rentAmount}>
+                          {formatINR(flat.monthlyRent)}
+                        </Text>
+                        {Number(flat.securityDeposit) > 0 ? (
+                          <Text style={styles.depositSubText}>
+                            Dep {formatINR(flat.securityDeposit)}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+
+                    {flat.description || flat.notes ? (
+                      <Text style={styles.flatDescription} numberOfLines={2}>
+                        {flat.description || flat.notes}
+                      </Text>
+                    ) : null}
+
+                    {flat.id ? (
+                      <TouchableOpacity
+                        style={styles.flatMaintBar}
+                        onPress={() =>
+                          navigation?.navigate(STACK_ROUTES.MAINTENANCE_HISTORY, {
+                            propertyId,
+                            flatId: flat.id,
+                          })
+                        }
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Maintenance summary for Flat ${flat.flatNumber}`}
+                      >
+                        <Text style={styles.flatMaintText}>
+                          Maintenance:{' '}
+                          {(flatMaintMap[flat.id]?.totalRequests || 0) === 0
+                            ? '0 requests'
+                            : `${flatMaintMap[flat.id].totalRequests} req (${flatMaintMap[flat.id].pendingCount} open • ${flatMaintMap[flat.id].completedCount} done) • ${formatINR(flatMaintMap[flat.id].totalActualExpenses)}`}
+                        </Text>
+                        <Text style={styles.flatMaintLink}>History</Text>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    {flat.id ? (
+                      <View style={styles.flatActionsRow}>
+                        <CustomButton
+                          title="Edit Flat"
+                          variant="outlined"
+                          leftIcon={
+                            <Ionicons
+                              name="create-outline"
+                              size={16}
+                              color={COLORS.primaryNavy}
+                            />
+                          }
+                          onPress={() => handleEditFlat(flat)}
+                          style={styles.flatEditButton}
+                          textStyle={styles.flatActionText}
                         />
-                      }
-                      onPress={() => handleEditFlat(flat)}
-                      style={styles.flatEditButton}
-                      textStyle={styles.flatActionText}
-                    />
-                    <TouchableOpacity
-                      style={styles.flatDeleteButton}
-                      onPress={() => setFlatPendingDelete(flat)}
-                      activeOpacity={0.8}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Delete Flat ${flat.flatNumber}`}
-                    >
-                      <Ionicons name="trash-outline" size={18} color={COLORS.error} />
-                    </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.flatDeleteButton}
+                          onPress={() => setFlatPendingDelete(flat)}
+                          activeOpacity={0.8}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete Flat ${flat.flatNumber}`}
+                        >
+                          <Ionicons name="trash-outline" size={18} color={COLORS.error} />
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
                   </View>
-                ) : null}
-              </View>
-            );
-          })
+                );
+              })}
+            </View>
+          ))
         ) : totalRegistered === 0 && !hasFiltersActive ? (
           <EmptyState
             iconName="layers-outline"
@@ -788,5 +847,43 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.primaryNavy,
     fontWeight: '700',
+  },
+  groupHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: SPACING.SM,
+    marginBottom: SPACING.SM,
+    paddingHorizontal: SPACING.XS,
+  },
+  groupHeaderTitle: {
+    ...TYPOGRAPHY.label,
+    fontSize: 11,
+    color: COLORS.primaryNavy,
+  },
+  groupHeaderCount: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.secondaryText,
+  },
+  moveNoticeText: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.primaryNavy,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  moveOutNoticeText: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.warning,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  depositSubText: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 10,
+    color: COLORS.secondaryText,
+    marginTop: 2,
   },
 });

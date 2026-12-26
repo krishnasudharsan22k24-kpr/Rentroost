@@ -38,6 +38,8 @@ export const RESTORE_DELETE_ORDER = [
   TABLE_NAMES.TENANT_ASSIGNMENTS,
   TABLE_NAMES.TENANTS,
   TABLE_NAMES.FLATS,
+  TABLE_NAMES.PROPERTY_ACTIVITY_LOGS,
+  TABLE_NAMES.PROPERTY_DOCUMENTS,
   TABLE_NAMES.PROPERTIES,
   TABLE_NAMES.NOTIFICATION_SETTINGS,
   TABLE_NAMES.SETTINGS,
@@ -74,6 +76,12 @@ function getBackupsDirectory() {
 function buildManifest(tablesObj = {}) {
   return {
     properties: Array.isArray(tablesObj.properties) ? tablesObj.properties.length : 0,
+    propertyDocuments: Array.isArray(tablesObj.property_documents)
+      ? tablesObj.property_documents.length
+      : 0,
+    propertyActivityLogs: Array.isArray(tablesObj.property_activity_logs)
+      ? tablesObj.property_activity_logs.length
+      : 0,
     flats: Array.isArray(tablesObj.flats) ? tablesObj.flats.length : 0,
     tenants: Array.isArray(tablesObj.tenants) ? tablesObj.tenants.length : 0,
     tenantDocuments: Array.isArray(tablesObj.tenant_documents)
@@ -498,6 +506,35 @@ export async function restoreFromBackupPayload(payload, { createSafetySnapshot =
   }
   for (const td of payload.tables?.tenant_documents || []) {
     if (td.file_uri && !checkLocalFileExists(td.file_uri)) {
+      missingMediaCount += 1;
+    }
+  }
+  for (const p of payload.tables?.properties || []) {
+    if (p.image_uri && !checkLocalFileExists(p.image_uri)) {
+      missingMediaCount += 1;
+    }
+    if (p.gallery_uris_json) {
+      try {
+        const arr = JSON.parse(p.gallery_uris_json);
+        if (Array.isArray(arr)) {
+          for (const uri of arr) {
+            if (uri && !checkLocalFileExists(uri)) {
+              missingMediaCount += 1;
+            }
+          }
+        }
+      } catch {
+        // Ignore invalid gallery JSON during missing media scan
+      }
+    }
+  }
+  for (const pd of payload.tables?.property_documents || []) {
+    if (pd.file_uri && !checkLocalFileExists(pd.file_uri)) {
+      missingMediaCount += 1;
+    }
+  }
+  for (const ex of payload.tables?.expenses || []) {
+    if (ex.attachment_uri && !checkLocalFileExists(ex.attachment_uri)) {
       missingMediaCount += 1;
     }
   }

@@ -11,6 +11,11 @@ const STATUS_MAP = {
   partially_paid: { label: 'Partially Paid', variant: 'warning' },
   occupied: { label: 'Occupied', variant: 'emerald' },
   vacant: { label: 'Vacant', variant: 'warning' },
+  reserved: { label: 'Reserved', variant: 'primary' },
+  'under maintenance': { label: 'Under Maintenance', variant: 'warning' },
+  under_maintenance: { label: 'Under Maintenance', variant: 'warning' },
+  maintenance: { label: 'Under Maintenance', variant: 'warning' },
+  unavailable: { label: 'Unavailable', variant: 'neutral' },
   completed: { label: 'Completed', variant: 'success' },
   'in progress': { label: 'In Progress', variant: 'primary' },
   in_progress: { label: 'In Progress', variant: 'primary' },
@@ -38,7 +43,6 @@ const STATUS_MAP = {
   scheduled: { label: 'Scheduled', variant: 'primary' },
   sent: { label: 'Sent', variant: 'success' },
   in_app_only: { label: 'In-App Alert', variant: 'neutral' },
-  cancelled: { label: 'Cancelled', variant: 'neutral' },
 };
 
 /**

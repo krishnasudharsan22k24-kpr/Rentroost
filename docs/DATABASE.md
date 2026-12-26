@@ -2,7 +2,7 @@
 
 - **Database Filename:** `rentroost.db`
 - **Engine & Driver:** SQLite via `expo-sqlite` (`~58.0.20`) in persistent device storage
-- **Current Schema Version:** `9` (`PRAGMA user_version = 9`)
+- **Current Schema Version:** `10` (`PRAGMA user_version = 10`)
 
 ---
 
@@ -17,12 +17,12 @@
 
 ---
 
-## Database Tables (21 Tables)
+## Database Tables (23 Tables)
 
-1. **`properties`**
-   - `id` (`TEXT PRIMARY KEY`), `property_name` (`NOT NULL`), `property_type`, `address` (`NOT NULL`), `city`, `state`, `pincode`, `number_of_floors` (`>= 0`), `total_flats` (`>= 0`), `description`, `created_at`, `updated_at`
-2. **`flats`**
-   - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_number` (`NOT NULL`), `floor_number` (`>= 0`), `monthly_rent` (`>= 0`), `bedrooms` (`>= 0`), `bathrooms` (`>= 0`), `description`, `status` (`'vacant' | 'occupied' | 'maintenance' | 'inactive'`), `created_at`, `updated_at`
+1. **`properties`** (extended in migration version `10`)
+   - `id` (`TEXT PRIMARY KEY`), `property_name` (`NOT NULL`), `property_type`, `address` (`NOT NULL`), `city`, `state`, `pincode`, `number_of_floors` (`>= 0`), `total_flats` (`>= 0`), `description`, `image_uri`, `gallery_uris_json`, `amenities`, `purchase_date`, `notes`, `created_at`, `updated_at`
+2. **`flats`** (extended in migration version `10`)
+   - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_number` (`NOT NULL`), `block_wing`, `floor_number` (`>= 0`), `flat_type`, `furnishing_status`, `monthly_rent` (`>= 0`), `security_deposit` (`>= 0`), `bedrooms` (`>= 0`), `bathrooms` (`>= 0`), `description`, `notes`, `status` (`'vacant' | 'occupied' | 'reserved' | 'maintenance' | 'under_maintenance' | 'unavailable' | 'inactive'`), `created_at`, `updated_at`
    - Constraint: `UNIQUE(property_id, flat_number)`
 3. **`tenants`** (extended in migration version `9`)
    - `id` (`TEXT PRIMARY KEY`), `full_name` (`NOT NULL`), `phone` (`NOT NULL`), `email`, `permanent_address`, `profile_photo_uri`, `notes`, `emergency_contact`, `emergency_contact_name`, `emergency_contact_relationship`, `emergency_contact_phone`, `emergency_contact_alt_phone`, `joining_date`, `notice_date`, `expected_move_out_date`, `move_out_date`, `status` (`'upcoming' | 'active' | 'notice_period' | 'vacated' | 'inactive'`), `created_at`, `updated_at`
@@ -38,8 +38,8 @@
    - `id` (`TEXT PRIMARY KEY`), `payment_id` (`NOT NULL`), `tenant_id` (`REFERENCES tenants(id)`), `amount` (`NOT NULL`, `> 0`), `payment_date` (`NOT NULL`), `payment_method`, `transaction_reference`, `receipt_number` (`UNIQUE`), `description`, `created_at`
 8. **`maintenance`** (extended in migration version `7`)
    - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `flat_id`, `tenant_id`, `title` (`NOT NULL`), `category` (`NOT NULL`), `priority` (`'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'`), `description`, `request_date` (`NOT NULL`), `expected_completion_date`, `completion_date`, `assigned_technician_id`, `assigned_person`, `estimated_cost` (`>= 0`), `actual_cost` (`>= 0`), `completion_notes`, `notes`, `status` (`'PENDING' | 'IN_PROGRESS' | 'IN PROGRESS' | 'COMPLETED' | 'CANCELLED'`), `created_at`, `updated_at`
-9. **`expenses`**
-   - `id` (`TEXT PRIMARY KEY`), `property_id`, `maintenance_id`, `title` (`NOT NULL`), `category`, `amount` (`NOT NULL`, `>= 0`), `expense_date` (`NOT NULL`), `description`, `attachment_uri`, `created_at`, `updated_at`
+9. **`expenses`** (extended in migration version `10`)
+   - `id` (`TEXT PRIMARY KEY`), `property_id`, `flat_id`, `maintenance_id`, `title` (`NOT NULL`), `category`, `amount` (`NOT NULL`, `>= 0`), `expense_date` (`NOT NULL`), `payment_method`, `description`, `attachment_uri`, `dedupe_key` (`UNIQUE`), `created_at`, `updated_at`
 10. **`settings`**
     - `id` (`TEXT PRIMARY KEY`), `setting_key` (`UNIQUE NOT NULL`), `setting_value`, `updated_at`
 11. **`landlord_profile`** (extended in migration version `8`)
@@ -66,6 +66,10 @@
     - `id` (`TEXT PRIMARY KEY`), `tenant_id` (`NOT NULL`), `document_type` (`'Rental Agreement' | 'Identity Document' | 'Address Proof' | 'Other'`), `title` (`NOT NULL`), `file_uri` (`NOT NULL`), `file_name`, `mime_type`, `file_size`, `notes`, `created_at`
 21. **`tenant_activity_logs`** (added in migration version `9`)
     - `id` (`TEXT PRIMARY KEY`), `tenant_id` (`NOT NULL`), `event_type` (`NOT NULL`), `title` (`NOT NULL`), `description`, `event_date` (`NOT NULL`), `dedupe_key` (`UNIQUE`), `metadata_json`, `created_at`
+22. **`property_documents`** (added in migration version `10`)
+    - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `document_type` (`'Ownership Document' | 'Property Tax Receipt' | 'Maintenance Record' | 'Insurance Document' | 'Other'`), `title` (`NOT NULL`), `file_uri` (`NOT NULL`), `file_name`, `mime_type`, `file_size`, `notes`, `created_at`
+23. **`property_activity_logs`** (added in migration version `10`)
+    - `id` (`TEXT PRIMARY KEY`), `property_id` (`NOT NULL`), `event_type` (`NOT NULL`), `title` (`NOT NULL`), `description`, `event_date` (`NOT NULL`), `dedupe_key` (`UNIQUE`), `metadata_json`, `created_at`
 
 ---
 
@@ -101,7 +105,10 @@
 - `maintenance_expenses.flat_id` → `flats(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
 - `maintenance_attachments.maintenance_request_id` → `maintenance(id)` (`ON DELETE CASCADE`, `ON UPDATE CASCADE`)
 - `expenses.property_id` → `properties(id)` (`ON DELETE RESTRICT`, `ON UPDATE CASCADE`)
+- `expenses.flat_id` → `flats(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
 - `expenses.maintenance_id` → `maintenance(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
+- `property_documents.property_id` → `properties(id)` (`ON DELETE CASCADE`, `ON UPDATE CASCADE`)
+- `property_activity_logs.property_id` → `properties(id)` (`ON DELETE CASCADE`, `ON UPDATE CASCADE`)
 - `tenant_documents.tenant_id` → `tenants(id)` (`ON DELETE CASCADE`, `ON UPDATE CASCADE`)
 - `tenant_activity_logs.tenant_id` → `tenants(id)` (`ON DELETE CASCADE`, `ON UPDATE CASCADE`)
 - `notification_history.tenant_id` → `tenants(id)` (`ON DELETE SET NULL`, `ON UPDATE CASCADE`)
@@ -145,4 +152,4 @@ To add a future table (for example, `audit_log` in version `9`):
 
 ## Health Check Utility
 
-Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 21 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).
+Call `runDatabaseHealthCheck()` from `src/database/databaseHealth.js` during development diagnostics to verify connection availability, schema version, foreign key enforcement, existence of all 23 tables, and a temporary write/read/rollback transaction probe (which leaves zero test records in `rentroost.db`).

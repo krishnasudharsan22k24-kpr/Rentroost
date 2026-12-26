@@ -480,6 +480,16 @@ export async function syncUpcomingTenantStatuses(referenceDate = getTodayISODate
         [nowIso, row.id],
         txn
       );
+      await runStatement(
+        `UPDATE ${TABLE_NAMES.FLATS}
+         SET status = 'occupied', updated_at = ?
+         WHERE id IN (
+           SELECT flat_id FROM ${TABLE_NAMES.TENANT_ASSIGNMENTS}
+           WHERE tenant_id = ? AND LOWER(status) = 'active'
+         );`,
+        [nowIso, row.id],
+        txn
+      );
       await recordTenantActivity(
         {
           tenantId: row.id,

@@ -173,12 +173,63 @@ export function normalizeMaintenancePriority(value = 'MEDIUM') {
 }
 
 export const EXPENSE_CATEGORIES = [
-  'Repairs',
-  'Maintenance',
   'Electricity',
-  'Plumbing',
+  'Water',
   'Cleaning',
+  'Security',
+  'Repairs',
   'Painting',
+  'Plumbing',
+  'Electrical Work',
+  'Property Tax',
+  'Insurance',
+  'Maintenance',
+  'Other',
+];
+
+export const FLAT_TYPES = [
+  '1 RK',
+  '1 BHK',
+  '2 BHK',
+  '3 BHK',
+  '4+ BHK',
+  'Studio',
+  'Commercial',
+  'Other',
+];
+
+export const FURNISHING_STATUSES = [
+  'Unfurnished',
+  'Semi-Furnished',
+  'Fully Furnished',
+];
+
+export const FLAT_OCCUPANCY_STATUSES = [
+  'Occupied',
+  'Vacant',
+  'Reserved',
+  'Under Maintenance',
+  'Unavailable',
+];
+
+export const PROPERTY_AMENITIES = [
+  'Parking',
+  'Lift',
+  '24x7 Water',
+  'Power Backup',
+  'Security / CCTV',
+  'Gym',
+  'Terrace / Garden',
+  'Solar Heater',
+  'Intercom',
+  'Waste Management',
+];
+
+export const PROPERTY_DOCUMENT_TYPES = [
+  'Ownership Document',
+  'Property Tax Receipt',
+  'Maintenance Record',
+  'Insurance Document',
   'Other',
 ];
 
@@ -285,6 +336,11 @@ export function validatePropertyForm(values = {}) {
     errors.totalFlats = 'Enter a positive whole number of flats.';
   }
 
+  const purchaseDate = String(values.purchaseDate || '').trim();
+  if (purchaseDate && !isValidISODate(purchaseDate)) {
+    errors.purchaseDate = 'Enter purchase date in YYYY-MM-DD format.';
+  }
+
   return {
     isValid: Object.keys(errors).length === 0,
     errors,
@@ -324,6 +380,14 @@ export function validateFlatForm(values = {}) {
   const bathrooms = Number(bathroomsRaw);
   if (!bathroomsRaw || !INTEGER_REGEX.test(bathroomsRaw) || bathrooms < 1) {
     errors.bathrooms = 'Enter at least 1 bathroom.';
+  }
+
+  const depositRaw = String(values.securityDeposit ?? '').trim();
+  if (depositRaw !== '') {
+    const deposit = Number(depositRaw);
+    if (!Number.isFinite(deposit) || deposit < 0) {
+      errors.securityDeposit = 'Security deposit must be ₹0 or more.';
+    }
   }
 
   return {
@@ -897,10 +961,20 @@ export function validateExpenseForm(values = {}) {
   if (!String(values.title || '').trim()) {
     errors.title = 'Expense title is required.';
   }
-  if (!EXPENSE_CATEGORIES.includes(values.category)) {
+
+  const rawCategory = String(values.category || '').trim();
+  const matchedCategory = EXPENSE_CATEGORIES.find(
+    (item) => item.toLowerCase() === rawCategory.toLowerCase()
+  );
+  if (!matchedCategory) {
     errors.category = 'Select an expense category.';
   }
-  if (!String(values.propertyName || '').trim()) {
+
+  const hasProperty =
+    Boolean(String(values.propertyId || '').trim()) ||
+    Boolean(String(values.propertyName || '').trim());
+  if (!hasProperty) {
+    errors.property = 'Property is required.';
     errors.propertyName = 'Property is required.';
   }
 
@@ -914,6 +988,38 @@ export function validateExpenseForm(values = {}) {
   const amount = Number(String(values.amount ?? '').trim());
   if (!String(values.amount ?? '').trim() || !Number.isFinite(amount) || amount <= 0) {
     errors.amount = 'Enter a valid expense amount greater than ₹0.';
+  }
+
+  if (values.paymentMethod !== undefined && String(values.paymentMethod).trim() !== '') {
+    const validMethods = ['Cash', 'UPI', 'Bank Transfer', 'Other'];
+    if (!validMethods.includes(String(values.paymentMethod).trim())) {
+      errors.paymentMethod = 'Select Cash, UPI, Bank Transfer, or Other.';
+    }
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Validates property document metadata before persisting to local storage & SQLite.
+ */
+export function validatePropertyDocumentInput(values = {}) {
+  const errors = {};
+  const title = String(values.title || '').trim();
+  const documentType = String(values.documentType || '').trim();
+  const fileUri = String(values.fileUri || '').trim();
+
+  if (!title) {
+    errors.title = 'Document title is required.';
+  }
+  if (!PROPERTY_DOCUMENT_TYPES.includes(documentType)) {
+    errors.documentType = 'Select a valid document category.';
+  }
+  if (!fileUri) {
+    errors.fileUri = 'Select a document file to attach.';
   }
 
   return {
