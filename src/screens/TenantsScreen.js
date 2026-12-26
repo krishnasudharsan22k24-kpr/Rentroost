@@ -17,15 +17,41 @@ import {
   SectionHeader,
   TenantCard,
 } from '../components';
-import { searchTenants } from '../database';
+import {
+  getAllProperties,
+  getFlatsByPropertyId,
+  getTenantStatistics,
+  searchTenants,
+  syncUpcomingTenantStatuses,
+} from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
-import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
+import {
+  COLORS,
+  COMPONENT_STYLES,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  TYPOGRAPHY,
+} from '../styles/theme';
+import { TENANT_STATUS_FILTERS } from '../utils/validators';
 
-const FILTER_OPTIONS = ['All', 'Active', 'Inactive'];
+const EXPIRY_FILTER_OPTIONS = [
+  { key: 'all', label: 'All Leases' },
+  { key: 'within_30', label: 'Expiring <=30d' },
+  { key: 'within_60', label: '<=60d' },
+  { key: 'within_90', label: '<=90d' },
+  { key: 'expired', label: 'Expired' },
+];
+
+const SORT_OPTIONS = [
+  { key: 'default', label: 'Default' },
+  { key: 'alphabetical_asc', label: 'A–Z' },
+  { key: 'latest_move_in', label: 'Latest Move-In' },
+];
 
 /**
- * SQLite-backed tenant directory screen with search, Active/Inactive filters,
- * pull-to-refresh, focus reload, profile cards, and Add/Details navigation.
+ * SQLite-backed tenant dashboard & directory screen with lifecycle summary cards,
+ * search, property/flat/status/lease-expiry filters, sorting, and profile navigation.
  */
 export default function TenantsScreen({ navigation, route, tenants: propOverride }) {
   const controlledList = Array.isArray(propOverride)
@@ -37,7 +63,23 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
+  const [selectedPropertyId, setSelectedPropertyId] = useState('');
+  const [selectedFlatId, setSelectedFlatId] = useState('');
+  const [expiryFilter, setExpiryFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('default');
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
+
   const [tenantList, setTenantList] = useState(isControlled ? controlledList : []);
+  const [stats, setStats] = useState({
+    totalTenants: isControlled ? controlledList.length : 0,
+    activeTenants: 0,
+    upcomingTenants: 0,
+    noticePeriodTenants: 0,
+    vacatedTenants: 0,
+    agreementsExpiringSoon: 0,
+  });
+  const [properties, setProperties] = useState([]);
+  const [propertyFlats, setPropertyFlats] = useState([]);
   const [loading, setLoading] = useState(!isControlled);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -45,13 +87,33 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
 
   const requestSeqRef = useRef(0);
   const hasLoadedRef = useRef(false);
-  const filterStateRef = useRef({ searchQuery, activeFilter });
-  filterStateRef.current = { searchQuery, activeFilter };
+  const filterStateRef = useRef({
+    searchQuery,
+    activeFilter,
+    selectedPropertyId,
+    selectedFlatId,
+    expiryFilter,
+    sortBy,
+  });
+  filterStateRef.current = {
+    searchQuery,
+    activeFilter,
+    selectedPropertyId,
+    selectedFlatId,
+    expiryFilter,
+    sortBy,
+  };
 
   const loadTenants = useCallback(
     async (
-      queryText = filterStateRef.current.searchQuery,
-      statusFilter = filterStateRef.current.activeFilter,
+      {
+        query = filterStateRef.current.searchQuery,
+        status = filterStateRef.current.activeFilter,
+        propertyId = filterStateRef.current.selectedPropertyId,
+        flatId = filterStateRef.current.selectedFlatId,
+        agreementExpiry = filterStateRef.current.expiryFilter,
+        sortMode = filterStateRef.current.sortBy,
+      } = {},
       { isRefresh = false } = {}
     ) => {
       if (isControlled) {
@@ -68,14 +130,28 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
       setErrorMessage('');
 
       try {
-        const rows = await searchTenants({
-          query: queryText,
-          status: statusFilter,
-        });
+        await syncUpcomingTenantStatuses().catch(() => {});
+
+        const [rows, tenantStats, allProps, flatsForProp] = await Promise.all([
+          searchTenants({
+            query,
+            status,
+            propertyId,
+            flatId,
+            agreementExpiry,
+            sortBy: sortMode,
+          }),
+          getTenantStatistics(),
+          getAllProperties(),
+          propertyId ? getFlatsByPropertyId(propertyId) : Promise.resolve([]),
+        ]);
 
         if (seq === requestSeqRef.current) {
           hasLoadedRef.current = true;
           setTenantList(rows);
+          setStats(tenantStats);
+          setProperties(allProps || []);
+          setPropertyFlats(flatsForProp || []);
         }
       } catch (error) {
         if (seq === requestSeqRef.current) {
@@ -90,7 +166,7 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
         }
       }
     },
-    [isControlled, controlledList]
+    [isControlled]
   );
 
   const incomingSuccess = route?.params?.successMessage;
@@ -102,18 +178,37 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
   }, [incomingSuccess, navigation]);
 
   useEffect(() => {
-    loadTenants(searchQuery, activeFilter);
-  }, [searchQuery, activeFilter, loadTenants]);
+    loadTenants({
+      query: searchQuery,
+      status: activeFilter,
+      propertyId: selectedPropertyId,
+      flatId: selectedFlatId,
+      agreementExpiry: expiryFilter,
+      sortMode: sortBy,
+    });
+  }, [
+    searchQuery,
+    activeFilter,
+    selectedPropertyId,
+    selectedFlatId,
+    expiryFilter,
+    sortBy,
+    loadTenants,
+  ]);
 
   useEffect(() => {
     if (!navigation || typeof navigation.addListener !== 'function') {
       return undefined;
     }
     const unsubscribe = navigation.addListener('focus', () => {
-      loadTenants(
-        filterStateRef.current.searchQuery,
-        filterStateRef.current.activeFilter
-      );
+      loadTenants({
+        query: filterStateRef.current.searchQuery,
+        status: filterStateRef.current.activeFilter,
+        propertyId: filterStateRef.current.selectedPropertyId,
+        flatId: filterStateRef.current.selectedFlatId,
+        agreementExpiry: filterStateRef.current.expiryFilter,
+        sortMode: filterStateRef.current.sortBy,
+      });
     });
     return unsubscribe;
   }, [navigation, loadTenants]);
@@ -127,17 +222,32 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
   const handleResetFilters = () => {
     setSearchQuery('');
     setActiveFilter('All');
+    setSelectedPropertyId('');
+    setSelectedFlatId('');
+    setExpiryFilter('all');
+    setSortBy('default');
+  };
+
+  const handleSelectPropertyFilter = (propId) => {
+    if (selectedPropertyId === propId) {
+      setSelectedPropertyId('');
+      setSelectedFlatId('');
+    } else {
+      setSelectedPropertyId(propId);
+      setSelectedFlatId('');
+    }
   };
 
   const displayedTenants = useMemo(() => {
     if (!isControlled) return tenantList;
     const q = String(searchQuery || '').trim().toLowerCase();
-    return controlledList.filter((item) => {
+    const list = controlledList.filter((item) => {
       const st = String(item.status || 'Active');
-      const matchesFilter =
-        activeFilter === 'All' ||
-        st.toLowerCase() === activeFilter.toLowerCase();
-      if (!matchesFilter) return false;
+      const matchesStatus =
+        activeFilter === 'All' || st.toLowerCase() === activeFilter.toLowerCase();
+      if (!matchesStatus) return false;
+      if (selectedPropertyId && item.propertyId !== selectedPropertyId) return false;
+      if (selectedFlatId && item.flatId !== selectedFlatId) return false;
       if (!q) return true;
       return [
         item.fullName,
@@ -149,15 +259,60 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
         .filter(Boolean)
         .some((field) => String(field).toLowerCase().includes(q));
     });
-  }, [isControlled, controlledList, tenantList, searchQuery, activeFilter]);
 
-  const hasFiltersActive = Boolean(searchQuery.trim()) || activeFilter !== 'All';
+    if (sortBy === 'alphabetical_asc') {
+      return [...list].sort((a, b) =>
+        String(a.fullName || '').localeCompare(String(b.fullName || ''))
+      );
+    }
+    if (sortBy === 'latest_move_in') {
+      return [...list].sort((a, b) =>
+        String(b.joiningDate || '').localeCompare(String(a.joiningDate || ''))
+      );
+    }
+    return list;
+  }, [
+    isControlled,
+    controlledList,
+    tenantList,
+    searchQuery,
+    activeFilter,
+    selectedPropertyId,
+    selectedFlatId,
+    sortBy,
+  ]);
+
+  const controlledSummary = useMemo(() => {
+    if (!isControlled) return stats;
+    const countBy = (target) =>
+      controlledList.filter(
+        (t) => String(t.status || 'Active').toLowerCase() === target
+      ).length;
+    return {
+      totalTenants: controlledList.length,
+      activeTenants: countBy('active'),
+      upcomingTenants: countBy('upcoming'),
+      noticePeriodTenants: countBy('notice period'),
+      vacatedTenants: countBy('vacated'),
+      agreementsExpiringSoon: controlledList.filter(
+        (t) => t.leaseExpiryBucket === 'within_30'
+      ).length,
+    };
+  }, [isControlled, controlledList, stats]);
+
+  const hasFiltersActive =
+    Boolean(searchQuery.trim()) ||
+    activeFilter !== 'All' ||
+    Boolean(selectedPropertyId) ||
+    Boolean(selectedFlatId) ||
+    expiryFilter !== 'all' ||
+    sortBy !== 'default';
 
   return (
     <View style={styles.screen}>
       <Header
         title="Tenants"
-        subtitle="Residents & Lease Profiles"
+        subtitle="Lifecycle, Profiles & Lease Directory"
         rightAction={
           <TouchableOpacity
             style={styles.headerAddButton}
@@ -180,9 +335,7 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() =>
-              loadTenants(searchQuery, activeFilter, { isRefresh: true })
-            }
+            onRefresh={() => loadTenants(undefined, { isRefresh: true })}
             colors={[COLORS.primaryNavy]}
             tintColor={COLORS.primaryNavy}
           />
@@ -217,7 +370,7 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
             />
             <Text style={styles.errorBannerText}>{errorMessage}</Text>
             <TouchableOpacity
-              onPress={() => loadTenants(searchQuery, activeFilter)}
+              onPress={() => loadTenants()}
               accessibilityRole="button"
               accessibilityLabel="Retry loading tenants"
             >
@@ -226,15 +379,68 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
           </View>
         ) : null}
 
+        {/* TENANT DASHBOARD SUMMARY CARDS */}
+        <View style={styles.summaryGrid}>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Total Tenants</Text>
+            <Text style={styles.summaryVal}>{controlledSummary.totalTenants}</Text>
+          </View>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Active</Text>
+            <Text style={[styles.summaryVal, { color: COLORS.secondaryEmerald }]}>
+              {controlledSummary.activeTenants}
+            </Text>
+          </View>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Upcoming</Text>
+            <Text style={[styles.summaryVal, { color: COLORS.primaryNavy }]}>
+              {controlledSummary.upcomingTenants}
+            </Text>
+          </View>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Notice Period</Text>
+            <Text style={[styles.summaryVal, { color: COLORS.warning }]}>
+              {controlledSummary.noticePeriodTenants}
+            </Text>
+          </View>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Vacated</Text>
+            <Text style={[styles.summaryVal, { color: COLORS.secondaryText }]}>
+              {controlledSummary.vacatedTenants}
+            </Text>
+          </View>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Expiring Soon</Text>
+            <Text
+              style={[
+                styles.summaryVal,
+                {
+                  color:
+                    controlledSummary.agreementsExpiringSoon > 0
+                      ? COLORS.error
+                      : COLORS.primaryNavy,
+                },
+              ]}
+            >
+              {controlledSummary.agreementsExpiringSoon}
+            </Text>
+          </View>
+        </View>
+
         <SearchBar
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder="Search name, mobile, property, or flat..."
+          placeholder="Search name, phone, property, or flat..."
           style={styles.searchSpacing}
         />
 
-        <View style={styles.filterRow}>
-          {FILTER_OPTIONS.map((option) => {
+        {/* LIFECYCLE STATUS FILTER CHIPS */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalChips}
+        >
+          {TENANT_STATUS_FILTERS.map((option) => {
             const selected = activeFilter === option;
             return (
               <TouchableOpacity
@@ -257,7 +463,189 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
               </TouchableOpacity>
             );
           })}
+        </ScrollView>
+
+        {/* FILTER & SORT DRAWER TOGGLE */}
+        <View style={styles.filterToggleRow}>
+          <TouchableOpacity
+            style={styles.advancedToggleBtn}
+            onPress={() => setFiltersExpanded((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel="Toggle Property, Flat, Expiry and Sort Filters"
+          >
+            <Ionicons
+              name="options-outline"
+              size={16}
+              color={COLORS.primaryNavy}
+              style={styles.bannerIcon}
+            />
+            <Text style={styles.advancedToggleText}>
+              {filtersExpanded ? 'Hide Advanced Filters' : 'Property, Flat, Lease & Sort'}
+            </Text>
+          </TouchableOpacity>
+
+          {hasFiltersActive ? (
+            <TouchableOpacity
+              onPress={handleResetFilters}
+              accessibilityRole="button"
+              accessibilityLabel="Clear all filters"
+            >
+              <Text style={styles.resetLink}>Reset</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
+
+        {filtersExpanded ? (
+          <View style={styles.advancedCard}>
+            {/* Property Filter */}
+            {properties.length > 0 ? (
+              <>
+                <Text style={styles.filterGroupLabel}>Property</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.subChipRow}
+                >
+                  <TouchableOpacity
+                    style={[
+                      styles.subChip,
+                      !selectedPropertyId ? styles.subChipSelected : null,
+                    ]}
+                    onPress={() => handleSelectPropertyFilter('')}
+                  >
+                    <Text
+                      style={[
+                        styles.subChipText,
+                        !selectedPropertyId ? styles.subChipTextSelected : null,
+                      ]}
+                    >
+                      All Properties
+                    </Text>
+                  </TouchableOpacity>
+                  {properties.map((p) => {
+                    const sel = selectedPropertyId === p.id;
+                    return (
+                      <TouchableOpacity
+                        key={p.id}
+                        style={[styles.subChip, sel ? styles.subChipSelected : null]}
+                        onPress={() => handleSelectPropertyFilter(p.id)}
+                      >
+                        <Text
+                          style={[
+                            styles.subChipText,
+                            sel ? styles.subChipTextSelected : null,
+                          ]}
+                        >
+                          {p.propertyName}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            ) : null}
+
+            {/* Flat Filter */}
+            {selectedPropertyId && propertyFlats.length > 0 ? (
+              <>
+                <Text style={styles.filterGroupLabel}>Flat</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.subChipRow}
+                >
+                  <TouchableOpacity
+                    style={[
+                      styles.subChip,
+                      !selectedFlatId ? styles.subChipSelected : null,
+                    ]}
+                    onPress={() => setSelectedFlatId('')}
+                  >
+                    <Text
+                      style={[
+                        styles.subChipText,
+                        !selectedFlatId ? styles.subChipTextSelected : null,
+                      ]}
+                    >
+                      All Flats
+                    </Text>
+                  </TouchableOpacity>
+                  {propertyFlats.map((f) => {
+                    const sel = selectedFlatId === f.id;
+                    return (
+                      <TouchableOpacity
+                        key={f.id}
+                        style={[styles.subChip, sel ? styles.subChipSelected : null]}
+                        onPress={() => setSelectedFlatId(sel ? '' : f.id)}
+                      >
+                        <Text
+                          style={[
+                            styles.subChipText,
+                            sel ? styles.subChipTextSelected : null,
+                          ]}
+                        >
+                          Flat {f.flatNumber}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            ) : null}
+
+            {/* Agreement Expiry Filter */}
+            <Text style={styles.filterGroupLabel}>Agreement Expiry</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.subChipRow}
+            >
+              {EXPIRY_FILTER_OPTIONS.map((opt) => {
+                const sel = expiryFilter === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[styles.subChip, sel ? styles.subChipSelected : null]}
+                    onPress={() => setExpiryFilter(opt.key)}
+                  >
+                    <Text
+                      style={[
+                        styles.subChipText,
+                        sel ? styles.subChipTextSelected : null,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {/* Sorting */}
+            <Text style={styles.filterGroupLabel}>Sort Order</Text>
+            <View style={styles.sortRow}>
+              {SORT_OPTIONS.map((opt) => {
+                const sel = sortBy === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[styles.subChip, sel ? styles.subChipSelected : null]}
+                    onPress={() => setSortBy(opt.key)}
+                  >
+                    <Text
+                      style={[
+                        styles.subChipText,
+                        sel ? styles.subChipTextSelected : null,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
 
         <CustomButton
           title="Add Tenant"
@@ -294,7 +682,7 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
           <EmptyState
             iconName="search"
             title="No matching tenants"
-            description="No tenant profiles matched your search or status filter."
+            description="No tenant profiles matched your search or filter selections."
             actionLabel="Reset Filters"
             onActionPress={handleResetFilters}
             style={styles.emptyCard}
@@ -303,7 +691,7 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
           <EmptyState
             iconName="people-outline"
             title="No tenants found."
-            description="Register a tenant and assign them to a vacant flat to track rent and occupancy."
+            description="Register a tenant and assign them to a vacant flat to track rent, documents, and occupancy."
             actionLabel="Add Tenant"
             onActionPress={() => goTo(STACK_ROUTES.ADD_TENANT)}
             style={styles.emptyCard}
@@ -315,12 +703,8 @@ export default function TenantsScreen({ navigation, route, tenants: propOverride
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    ...COMPONENT_STYLES.screenContainer,
-  },
-  scroll: {
-    flex: 1,
-  },
+  screen: { ...COMPONENT_STYLES.screenContainer },
+  scroll: { flex: 1 },
   content: {
     ...COMPONENT_STYLES.screenContentContainer,
     paddingTop: SPACING.LG,
@@ -359,9 +743,7 @@ const styles = StyleSheet.create({
     padding: SPACING.MD,
     marginBottom: SPACING.MD,
   },
-  bannerIcon: {
-    marginRight: SPACING.SM,
-  },
+  bannerIcon: { marginRight: SPACING.SM },
   successBannerText: {
     ...TYPOGRAPHY.caption,
     color: COLORS.primaryText,
@@ -386,17 +768,40 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginLeft: SPACING.SM,
   },
-  searchSpacing: {
-    marginBottom: SPACING.MD,
-  },
-  filterRow: {
+  summaryGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.SM,
     marginBottom: SPACING.LG,
   },
+  summaryCard: {
+    width: '31.5%',
+    backgroundColor: COLORS.white,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.MD,
+    ...SHADOWS.card,
+  },
+  summaryLabel: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+    fontSize: 11,
+  },
+  summaryVal: {
+    ...TYPOGRAPHY.sectionHeading,
+    color: COLORS.primaryNavy,
+    marginTop: 2,
+  },
+  searchSpacing: { marginBottom: SPACING.MD },
+  horizontalChips: {
+    flexDirection: 'row',
+    gap: SPACING.SM,
+    paddingBottom: SPACING.MD,
+  },
   filterChip: {
-    flex: 1,
     paddingVertical: SPACING.SM,
+    paddingHorizontal: SPACING.MD,
     borderRadius: RADIUS.pill,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -412,13 +817,70 @@ const styles = StyleSheet.create({
     color: COLORS.secondaryText,
     fontWeight: '600',
   },
-  filterChipTextSelected: {
-    color: COLORS.white,
+  filterChipTextSelected: { color: COLORS.white },
+  filterToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.MD,
   },
-  addButton: {
-    marginBottom: SPACING.XL,
+  advancedToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: SPACING.XS,
   },
-  emptyCard: {
-    marginBottom: SPACING.LG,
+  advancedToggleText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryNavy,
+    fontWeight: '700',
   },
+  resetLink: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    fontWeight: '700',
+  },
+  advancedCard: {
+    ...COMPONENT_STYLES.whiteCard,
+    marginBottom: SPACING.MD,
+    padding: SPACING.MD,
+  },
+  filterGroupLabel: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+    fontWeight: '700',
+    marginBottom: SPACING.XS,
+    marginTop: SPACING.XS,
+  },
+  subChipRow: {
+    flexDirection: 'row',
+    gap: SPACING.SM,
+    paddingBottom: SPACING.SM,
+  },
+  sortRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.SM,
+    marginTop: 2,
+  },
+  subChip: {
+    paddingVertical: 5,
+    paddingHorizontal: SPACING.MD,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  subChipSelected: {
+    backgroundColor: COLORS.secondaryEmerald,
+    borderColor: COLORS.secondaryEmerald,
+  },
+  subChipText: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 12,
+    color: COLORS.primaryText,
+    fontWeight: '600',
+  },
+  subChipTextSelected: { color: COLORS.white },
+  addButton: { marginBottom: SPACING.XL },
+  emptyCard: { marginBottom: SPACING.LG },
 });

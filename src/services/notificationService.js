@@ -505,6 +505,7 @@ async function dispatchOrScheduleReminder({
   notificationType,
   tenantId,
   rentRecordId,
+  agreementId = null,
   tenantName,
   propertyName,
   flatNumber,
@@ -527,10 +528,11 @@ async function dispatchOrScheduleReminder({
 
   const dataPayload = {
     rentRecordId,
+    agreementId,
     tenantId,
     notificationType,
     dedupeKey,
-    targetScreen: 'PaymentDetails',
+    targetScreen: rentRecordId ? 'PaymentDetails' : 'TenantDetails',
     ...dataExtra,
   };
 
@@ -544,6 +546,7 @@ async function dispatchOrScheduleReminder({
       notificationType,
       tenantId,
       rentRecordId,
+      agreementId,
       tenantName,
       propertyName,
       flatNumber,
@@ -598,6 +601,7 @@ async function dispatchOrScheduleReminder({
         sentAt: immediate ? nowIso : null,
         status: 'in_app_only',
         readStatus: false,
+        agreementId,
       });
       return { action: 'in_app_fallback', entry: savedFallback };
     }
@@ -610,6 +614,7 @@ async function dispatchOrScheduleReminder({
     notificationType,
     tenantId,
     rentRecordId,
+    agreementId,
     tenantName,
     propertyName,
     flatNumber,
@@ -621,6 +626,118 @@ async function dispatchOrScheduleReminder({
   });
 
   return { action: immediate ? 'sent' : 'scheduled', entry: saved };
+}
+
+/**
+ * Reconciles 30-day & 7-day lease expiry reminders for active agreements when agreement
+ * expiry alerts are enabled in notification settings, avoiding duplicates cleanly.
+ */
+export async function reconcileLeaseExpiryReminders({
+  referenceNow = new Date(),
+  triggerTodayImmediate = true,
+} = {}) {
+  const nowDate =
+    referenceNow instanceof Date && !Number.isNaN(referenceNow.getTime())
+      ? referenceNow
+      : new Date();
+  const nowMs = nowDate.getTime();
+  const nowIso = nowDate.toISOString();
+  const todayISO = formatLocalDateISO(nowDate);
+
+  const settings = await getNotificationSettings();
+  if (!settings.notificationsEnabled || !settings.agreementExpiryAlerts) {
+    return { skipped: true, scheduledCount: 0, sentCount: 0, inAppCount: 0 };
+  }
+
+  const permission = await getNotificationPermissionStatus();
+  const agreements = await executeQuery(
+    `SELECT
+       a.id,
+       a.agreement_number,
+       a.tenant_id,
+       a.end_date,
+       a.status,
+       t.full_name AS tenant_name,
+       t.status AS tenant_status,
+       p.property_name,
+       f.flat_number
+     FROM ${TABLE_NAMES.AGREEMENTS} a
+     INNER JOIN ${TABLE_NAMES.TENANTS} t ON t.id = a.tenant_id
+     INNER JOIN ${TABLE_NAMES.PROPERTIES} p ON p.id = a.property_id
+     INNER JOIN ${TABLE_NAMES.FLATS} f ON f.id = a.flat_id
+     WHERE LOWER(COALESCE(a.status, 'active')) != 'terminated'
+       AND LOWER(COALESCE(t.status, 'active')) IN ('active', 'upcoming', 'notice_period');`
+  );
+
+  let scheduledCount = 0;
+  let sentCount = 0;
+  let inAppCount = 0;
+
+  for (const ag of agreements) {
+    if (!isValidISODate(ag.end_date)) continue;
+    const daysLeft = diffCalendarDays(ag.end_date, todayISO);
+    if (daysLeft < 0 || daysLeft > 90) continue;
+
+    const unitLabel = ag.flat_number
+      ? `${ag.property_name} - Flat ${ag.flat_number}`
+      : ag.property_name || 'Property';
+    const leaseReadableEnd = formatNotificationReadableDate(ag.end_date);
+
+    // Trigger immediate reminder for agreements already inside the 30-day window
+    if (daysLeft <= 30 && triggerTodayImmediate) {
+      const res = await dispatchOrScheduleReminder({
+        dedupeKey: `lease_expiry:${ag.id}:30d:${ag.end_date}`,
+        identifier: `rr_lease_30d_${ag.id}_${ag.end_date}`,
+        title: 'Lease Expiring Soon',
+        body: `${ag.tenant_name}'s rental agreement (${ag.agreement_number || 'Lease'}) for ${unitLabel} expires on ${leaseReadableEnd} (${daysLeft} days left).`,
+        notificationType: 'lease_expiry',
+        tenantId: ag.tenant_id,
+        rentRecordId: null,
+        agreementId: ag.id,
+        tenantName: ag.tenant_name || 'Tenant',
+        propertyName: ag.property_name || 'Property',
+        flatNumber: ag.flat_number || '',
+        channelId: ANDROID_CHANNELS.RENT_UPDATES,
+        triggerDate: nowDate,
+        immediate: true,
+        permissionGranted: permission.granted,
+        soundEnabled: settings.soundEnabled,
+        nowIso,
+        dataExtra: { endDate: ag.end_date, daysRemaining: daysLeft },
+      });
+      if (res.action === 'sent') sentCount += 1;
+      else if (res.action === 'in_app_only' || res.action === 'in_app_fallback') inAppCount += 1;
+    } else if (daysLeft > 30) {
+      const future30DateISO = shiftLocalDateISO(ag.end_date, -30);
+      const futureTrigger = buildLocalTriggerDate(future30DateISO, settings.reminderTime);
+      if (futureTrigger && futureTrigger.getTime() > nowMs) {
+        const res = await dispatchOrScheduleReminder({
+          dedupeKey: `lease_expiry:${ag.id}:30d:${ag.end_date}`,
+          identifier: `rr_lease_30d_${ag.id}_${ag.end_date}`,
+          title: 'Lease Expiring in 30 Days',
+          body: `${ag.tenant_name}'s rental agreement for ${unitLabel} ends on ${leaseReadableEnd}.`,
+          notificationType: 'lease_expiry',
+          tenantId: ag.tenant_id,
+          rentRecordId: null,
+          agreementId: ag.id,
+          tenantName: ag.tenant_name || 'Tenant',
+          propertyName: ag.property_name || 'Property',
+          flatNumber: ag.flat_number || '',
+          channelId: ANDROID_CHANNELS.RENT_UPDATES,
+          triggerDate: futureTrigger,
+          immediate: false,
+          permissionGranted: permission.granted,
+          soundEnabled: settings.soundEnabled,
+          nowIso,
+          dataExtra: { endDate: ag.end_date },
+        });
+        if (res.action === 'scheduled') scheduledCount += 1;
+        else if (res.action === 'in_app_only' || res.action === 'in_app_fallback') inAppCount += 1;
+      }
+    }
+  }
+
+  return { skipped: false, scheduledCount, sentCount, inAppCount };
 }
 
 async function runReconcileInternal({
@@ -904,13 +1021,17 @@ async function runReconcileInternal({
     }
   }
 
+  const leaseSummary = !rentRecordId
+    ? await reconcileLeaseExpiryReminders({ referenceNow: nowDate, triggerTodayImmediate })
+    : { scheduledCount: 0, sentCount: 0, inAppCount: 0 };
+
   return {
     notificationsEnabled: true,
     permissionGranted: permission.granted,
     processedCount: rows.length,
-    scheduledCount,
-    sentCount,
-    inAppCount,
+    scheduledCount: scheduledCount + (leaseSummary?.scheduledCount || 0),
+    sentCount: sentCount + (leaseSummary?.sentCount || 0),
+    inAppCount: inAppCount + (leaseSummary?.inAppCount || 0),
     cancelledCount,
   };
 }

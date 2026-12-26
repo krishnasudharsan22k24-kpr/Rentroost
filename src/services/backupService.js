@@ -33,6 +33,8 @@ export const RESTORE_DELETE_ORDER = [
   TABLE_NAMES.DEPOSIT_TRANSACTIONS,
   TABLE_NAMES.DEPOSITS,
   TABLE_NAMES.AGREEMENTS,
+  TABLE_NAMES.TENANT_ACTIVITY_LOGS,
+  TABLE_NAMES.TENANT_DOCUMENTS,
   TABLE_NAMES.TENANT_ASSIGNMENTS,
   TABLE_NAMES.TENANTS,
   TABLE_NAMES.FLATS,
@@ -74,6 +76,12 @@ function buildManifest(tablesObj = {}) {
     properties: Array.isArray(tablesObj.properties) ? tablesObj.properties.length : 0,
     flats: Array.isArray(tablesObj.flats) ? tablesObj.flats.length : 0,
     tenants: Array.isArray(tablesObj.tenants) ? tablesObj.tenants.length : 0,
+    tenantDocuments: Array.isArray(tablesObj.tenant_documents)
+      ? tablesObj.tenant_documents.length
+      : 0,
+    tenantActivityLogs: Array.isArray(tablesObj.tenant_activity_logs)
+      ? tablesObj.tenant_activity_logs.length
+      : 0,
     tenantAssignments: Array.isArray(tablesObj.tenant_assignments)
       ? tablesObj.tenant_assignments.length
       : 0,
@@ -480,6 +488,16 @@ export async function restoreFromBackupPayload(payload, { createSafetySnapshot =
   }
   for (const att of payload.tables?.maintenance_attachments || []) {
     if (att.file_uri && !checkLocalFileExists(att.file_uri)) {
+      missingMediaCount += 1;
+    }
+  }
+  for (const t of payload.tables?.tenants || []) {
+    if (t.profile_photo_uri && !checkLocalFileExists(t.profile_photo_uri)) {
+      missingMediaCount += 1;
+    }
+  }
+  for (const td of payload.tables?.tenant_documents || []) {
+    if (td.file_uri && !checkLocalFileExists(td.file_uri)) {
       missingMediaCount += 1;
     }
   }

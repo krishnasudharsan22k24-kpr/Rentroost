@@ -291,9 +291,10 @@ async function resolveValidatedAssignment(
   if (!tenant) {
     throw new Error('Selected tenant does not exist.');
   }
-  if (String(tenant.status || 'active').toLowerCase() !== 'active') {
+  const tenantStatusLower = String(tenant.status || 'active').toLowerCase();
+  if (!['active', 'upcoming', 'notice_period'].includes(tenantStatusLower)) {
     throw new Error(
-      `Cannot create an agreement for "${tenant.full_name}" because the tenant is inactive.`
+      `Cannot create an agreement for "${tenant.full_name}" because the tenant is ${tenantStatusLower}.`
     );
   }
   if (!assignment || String(assignment.status || '').toLowerCase() !== 'active') {

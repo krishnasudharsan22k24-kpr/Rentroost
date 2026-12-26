@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { EmptyState, Header, LoadingIndicator, TenantForm } from '../components';
-import { getTenantById, updateTenantAndAssignment } from '../database';
+import {
+  getTenantById,
+  markTenantVacated,
+  updateTenantAndAssignment,
+} from '../database';
 import { STACK_ROUTES } from '../navigation/routes';
 import { COMPONENT_STYLES, SPACING } from '../styles/theme';
+import { deleteStoredPhoto } from '../utils/maintenancePhotoStorage';
+import { formatLocalDateISO } from '../utils/rentStatus';
 
 /**
- * SQLite-backed tenant edit screen preserving historical assignments and blocking
- * direct unsafe property/flat reassignment.
+ * SQLite-backed tenant edit screen supporting full profile, photo, emergency contact,
+ * lifecycle updates, and safe vacating while preserving flat assignment & financial history.
  */
 export default function EditTenantScreen({ navigation, route, tenant: propTenant }) {
   const incomingTenant = propTenant || route?.params?.tenant || null;
@@ -69,13 +75,27 @@ export default function EditTenantScreen({ navigation, route, tenant: propTenant
     setSaving(true);
     setSubmitError('');
 
+    const prevPhotoUri = tenantRecord.profilePhotoUri || '';
+    const vacatingFromActive =
+      values.status === 'Vacated' && Boolean(tenantRecord.hasActiveAssignment);
+
     try {
       const updates = {
         fullName: values.fullName,
         mobile: values.mobile,
         email: values.email,
+        permanentAddress: values.permanentAddress,
+        profilePhotoUri: values.profilePhotoUri,
+        notes: values.notes,
         emergencyContact: values.emergencyContact,
-        status: values.status,
+        emergencyContactName: values.emergencyContactName,
+        emergencyContactRelationship: values.emergencyContactRelationship,
+        emergencyContactPhone: values.emergencyContactPhone,
+        emergencyContactAltPhone: values.emergencyContactAltPhone,
+        noticeDate: values.noticeDate,
+        expectedMoveOutDate: values.expectedMoveOutDate,
+        moveOutDate: values.moveOutDate,
+        status: vacatingFromActive ? tenantRecord.status : values.status,
       };
 
       if (tenantRecord.hasActiveAssignment) {
@@ -84,8 +104,21 @@ export default function EditTenantScreen({ navigation, route, tenant: propTenant
         updates.securityDeposit = values.securityDeposit;
       }
 
-      const updated = await updateTenantAndAssignment(tenantRecord.id, updates);
-      const successMessage = `Tenant "${updated.fullName}" updated successfully.`;
+      let updated = await updateTenantAndAssignment(tenantRecord.id, updates);
+
+      if (vacatingFromActive) {
+        updated = await markTenantVacated(tenantRecord.id, {
+          moveOutDate: values.moveOutDate || formatLocalDateISO(new Date()),
+        });
+      }
+
+      if (prevPhotoUri && prevPhotoUri !== values.profilePhotoUri) {
+        await deleteStoredPhoto(prevPhotoUri).catch(() => {});
+      }
+
+      const successMessage = vacatingFromActive
+        ? `Tenant "${updated.fullName}" updated and marked as Vacated.`
+        : `Tenant "${updated.fullName}" updated successfully.`;
 
       const routes = navigation?.getState?.()?.routes || [];
       const prevRoute = routes[routes.length - 2];

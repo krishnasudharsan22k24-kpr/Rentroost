@@ -23,16 +23,32 @@ export {
   createTenant,
   deactivateTenant,
   deleteTenantSafely,
+  evaluateLeaseExpiry,
+  formatLeaseDurationText,
   getAllTenants,
   getTenantById,
   getTenantRentalDetails,
   getTenantStatistics,
   mapTenantRow,
+  markTenantVacated,
   registerTenantWithAssignment,
   searchTenants,
+  startTenantNoticePeriod,
+  syncUpcomingTenantStatuses,
   updateTenant,
   updateTenantAndAssignment,
 } from './tenantRepository';
+export {
+  TENANT_DOCUMENT_TYPES,
+  addTenantDocument,
+  deleteTenantDocument,
+  getTenantDocumentById,
+  getTenantDocuments,
+} from './tenantDocumentRepository';
+export {
+  getTenantActivityTimeline,
+  recordTenantActivity,
+} from './tenantActivityRepository';
 export {
   assignTenantToFlat,
   endTenantAssignment,

@@ -300,7 +300,7 @@ export async function generateMonthlyRent({
        INNER JOIN ${TABLE_NAMES.FLATS} f ON f.id = a.flat_id
        LEFT JOIN ${TABLE_NAMES.TENANT_ASSIGNMENTS} ta ON ta.id = a.tenant_assignment_id
        WHERE LOWER(a.status) NOT IN ('terminated', 'expired')
-         AND LOWER(t.status) = 'active'
+         AND LOWER(t.status) IN ('active', 'notice_period')
          AND (a.tenant_assignment_id IS NULL OR LOWER(ta.status) = 'active')
          AND date(a.start_date) <= date(?)
          AND date(a.end_date) >= date(?)

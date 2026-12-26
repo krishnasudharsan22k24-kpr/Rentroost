@@ -25,6 +25,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS = {
   dueDateReminderEnabled: true,
   overdueReminderEnabled: true,
   partialPaymentNotificationEnabled: true,
+  agreementExpiryAlerts: true,
   reminderDaysBefore: 3,
   overdueFrequency: 'every_3_days',
   reminderTime: '09:00',
@@ -68,6 +69,7 @@ function mapSettingsRow(row) {
     overdueReminderEnabled: Number(row.overdue_reminder_enabled ?? 1) === 1,
     partialPaymentNotificationEnabled:
       Number(row.partial_payment_notification_enabled ?? 1) === 1,
+    agreementExpiryAlerts: Number(row.agreement_expiry_alerts ?? 1) === 1,
     reminderDaysBefore: normalizeReminderDays(row.reminder_days_before),
     overdueFrequency: normalizeOverdueFrequency(row.overdue_frequency),
     reminderTime: normalizeReminderTime(row.reminder_time),
@@ -88,6 +90,7 @@ export function mapNotificationHistoryRow(row) {
     due_date: 'Due Date',
     overdue: 'Overdue',
     partial_payment: 'Partial Payment',
+    lease_expiry: 'Lease Expiry',
   };
 
   return {
@@ -99,6 +102,7 @@ export function mapNotificationHistoryRow(row) {
     typeLabel: typeLabelMap[typeRaw] || 'Reminder',
     tenantId: row.tenant_id || '',
     rentRecordId: row.rent_record_id || '',
+    agreementId: row.agreement_id || '',
     tenantName: row.live_tenant_name || row.tenant_name || '',
     propertyName: row.live_property_name || row.property_name || '',
     flatNumber: row.live_flat_number || row.flat_number || '',
@@ -183,6 +187,10 @@ export async function updateNotificationSettings(updates = {}) {
       updates.partialPaymentNotificationEnabled !== undefined
         ? Boolean(updates.partialPaymentNotificationEnabled)
         : current.partialPaymentNotificationEnabled,
+    agreementExpiryAlerts:
+      updates.agreementExpiryAlerts !== undefined
+        ? Boolean(updates.agreementExpiryAlerts)
+        : current.agreementExpiryAlerts,
     reminderDaysBefore:
       updates.reminderDaysBefore !== undefined
         ? normalizeReminderDays(updates.reminderDaysBefore)
@@ -218,6 +226,7 @@ export async function updateNotificationSettings(updates = {}) {
              due_date_reminder_enabled = ?,
              overdue_reminder_enabled = ?,
              partial_payment_notification_enabled = ?,
+             agreement_expiry_alerts = ?,
              reminder_days_before = ?,
              overdue_frequency = ?,
              reminder_time = ?,
@@ -230,6 +239,7 @@ export async function updateNotificationSettings(updates = {}) {
           toBoolInt(merged.dueDateReminderEnabled),
           toBoolInt(merged.overdueReminderEnabled),
           toBoolInt(merged.partialPaymentNotificationEnabled),
+          toBoolInt(merged.agreementExpiryAlerts),
           merged.reminderDaysBefore,
           merged.overdueFrequency,
           merged.reminderTime,
@@ -251,6 +261,7 @@ export async function updateNotificationSettings(updates = {}) {
           partial_payment_notification_enabled: toBoolInt(
             merged.partialPaymentNotificationEnabled
           ),
+          agreement_expiry_alerts: toBoolInt(merged.agreementExpiryAlerts),
           reminder_days_before: merged.reminderDaysBefore,
           overdue_frequency: merged.overdueFrequency,
           reminder_time: merged.reminderTime,
@@ -302,6 +313,7 @@ export async function upsertNotificationHistory(entry = {}, dbOverride = null) {
              notification_type = ?,
              tenant_id = ?,
              rent_record_id = ?,
+             agreement_id = ?,
              tenant_name = ?,
              property_name = ?,
              flat_number = ?,
@@ -317,6 +329,7 @@ export async function upsertNotificationHistory(entry = {}, dbOverride = null) {
           entry.notificationType,
           entry.tenantId || null,
           entry.rentRecordId || null,
+          entry.agreementId || null,
           entry.tenantName || existing.tenant_name || '',
           entry.propertyName || existing.property_name || '',
           entry.flatNumber || existing.flat_number || '',
@@ -343,6 +356,7 @@ export async function upsertNotificationHistory(entry = {}, dbOverride = null) {
         notification_type: entry.notificationType,
         tenant_id: entry.tenantId || null,
         rent_record_id: entry.rentRecordId || null,
+        agreement_id: entry.agreementId || null,
         tenant_name: entry.tenantName || '',
         property_name: entry.propertyName || '',
         flat_number: entry.flatNumber || '',

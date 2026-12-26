@@ -148,9 +148,10 @@ export async function assignTenantToFlat(input = {}, dbOverride = null) {
     if (!tenant) {
       throw new Error('Selected tenant does not exist.');
     }
-    if (String(tenant.status || 'active').toLowerCase() !== 'active') {
+    const tenantStatusLower = String(tenant.status || 'active').toLowerCase();
+    if (!['active', 'upcoming', 'notice_period'].includes(tenantStatusLower)) {
       throw new Error(
-        `Cannot assign "${tenant.full_name}" because the tenant is currently inactive.`
+        `Cannot assign "${tenant.full_name}" because the tenant is currently ${tenantStatusLower}.`
       );
     }
     if (!property) {

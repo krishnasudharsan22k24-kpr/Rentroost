@@ -8,6 +8,8 @@ const TABLES_WITHOUT_UPDATED_AT = new Set([
   'deposit_transactions',
   'maintenance_expenses',
   'maintenance_attachments',
+  'tenant_documents',
+  'tenant_activity_logs',
 ]);
 
 let idSequence = 0;

@@ -10,7 +10,78 @@ export const PROPERTY_TYPES = [
   'Other',
 ];
 
-export const TENANT_STATUSES = ['Active', 'Inactive'];
+export const TENANT_STATUSES = [
+  'Upcoming',
+  'Active',
+  'Notice Period',
+  'Vacated',
+  'Inactive',
+];
+
+export const TENANT_STATUS_FILTERS = [
+  'All',
+  'Upcoming',
+  'Active',
+  'Notice Period',
+  'Vacated',
+  'Inactive',
+];
+
+export const TENANT_DOCUMENT_TYPES = [
+  'Rental Agreement',
+  'Identity Document',
+  'Address Proof',
+  'Other',
+];
+
+export const EMERGENCY_RELATIONSHIPS = [
+  'Parent',
+  'Spouse',
+  'Sibling',
+  'Relative',
+  'Friend',
+  'Employer',
+  'Other',
+];
+
+/**
+ * Normalizes any tenant lifecycle status input to canonical DB snake_case key.
+ */
+export function normalizeTenantStatusKey(value = 'active') {
+  const lower = String(value || 'active')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (
+    lower === 'upcoming' ||
+    lower === 'active' ||
+    lower === 'notice_period' ||
+    lower === 'vacated' ||
+    lower === 'inactive'
+  ) {
+    return lower;
+  }
+  return 'active';
+}
+
+/**
+ * Maps canonical tenant lifecycle status to clean display label.
+ */
+export function formatTenantStatusLabel(value = 'active') {
+  switch (normalizeTenantStatusKey(value)) {
+    case 'upcoming':
+      return 'Upcoming';
+    case 'notice_period':
+      return 'Notice Period';
+    case 'vacated':
+      return 'Vacated';
+    case 'inactive':
+      return 'Inactive';
+    case 'active':
+    default:
+      return 'Active';
+  }
+}
 
 export const PAYMENT_METHODS = ['Cash', 'UPI', 'Bank Transfer', 'Other'];
 
@@ -276,8 +347,26 @@ export function validateTenantPersonalFields(values = {}) {
       ? values.emergencyContact
       : values.emergency_contact || ''
   ).trim();
+  const emergencyContactName = String(
+    values.emergencyContactName ?? values.emergency_contact_name ?? ''
+  ).trim();
+  const emergencyContactRelationship = String(
+    values.emergencyContactRelationship ?? values.emergency_contact_relationship ?? ''
+  ).trim();
+  const emergencyContactPhoneRaw = String(
+    values.emergencyContactPhone ?? values.emergency_contact_phone ?? ''
+  ).trim();
+  const emergencyContactAltPhoneRaw = String(
+    values.emergencyContactAltPhone ?? values.emergency_contact_alt_phone ?? ''
+  ).trim();
+  const noticeDate = String(values.noticeDate ?? values.notice_date ?? '').trim();
+  const expectedMoveOutDate = String(
+    values.expectedMoveOutDate ?? values.expected_move_out_date ?? ''
+  ).trim();
+  const moveOutDate = String(values.moveOutDate ?? values.move_out_date ?? '').trim();
   const status = String(values.status || 'Active').trim();
-  const statusLower = status.toLowerCase();
+  const statusNormalized = status.toLowerCase().replace(/[\s-]+/g, '_');
+  const validStatusKeys = ['upcoming', 'active', 'notice_period', 'vacated', 'inactive'];
 
   if (!fullName) {
     errors.fullName = 'Full name is required.';
@@ -307,14 +396,88 @@ export function validateTenantPersonalFields(values = {}) {
     }
   }
 
-  if (statusLower !== 'active' && statusLower !== 'inactive') {
-    errors.status = 'Select Active or Inactive status.';
+  if (emergencyContactName && emergencyContactName.length < 2) {
+    errors.emergencyContactName = 'Emergency contact name must be at least 2 characters.';
+  }
+
+  let normalizedEmergencyPhone = '';
+  if (emergencyContactPhoneRaw) {
+    const norm = normalizeIndianMobile(emergencyContactPhoneRaw);
+    const digits = emergencyContactPhoneRaw.replace(/[^\d]/g, '');
+    if (!INDIAN_MOBILE_REGEX.test(norm) && (digits.length < 7 || digits.length > 15)) {
+      errors.emergencyContactPhone = 'Enter a valid 10-digit emergency phone number.';
+    } else {
+      normalizedEmergencyPhone = INDIAN_MOBILE_REGEX.test(norm)
+        ? norm
+        : emergencyContactPhoneRaw;
+    }
+  }
+
+  let normalizedEmergencyAltPhone = '';
+  if (emergencyContactAltPhoneRaw) {
+    const normAlt = normalizeIndianMobile(emergencyContactAltPhoneRaw);
+    const digitsAlt = emergencyContactAltPhoneRaw.replace(/[^\d]/g, '');
+    if (!INDIAN_MOBILE_REGEX.test(normAlt) && (digitsAlt.length < 7 || digitsAlt.length > 15)) {
+      errors.emergencyContactAltPhone = 'Enter a valid alternative phone number.';
+    } else {
+      normalizedEmergencyAltPhone = INDIAN_MOBILE_REGEX.test(normAlt)
+        ? normAlt
+        : emergencyContactAltPhoneRaw;
+    }
+  }
+
+  if (
+    (emergencyContactRelationship || normalizedEmergencyPhone) &&
+    !emergencyContactName
+  ) {
+    errors.emergencyContactName = 'Enter the emergency contact person name.';
+  }
+
+  if (noticeDate && !isValidISODate(noticeDate)) {
+    errors.noticeDate = 'Enter notice date in YYYY-MM-DD format.';
+  }
+  if (expectedMoveOutDate && !isValidISODate(expectedMoveOutDate)) {
+    errors.expectedMoveOutDate = 'Enter expected move-out date in YYYY-MM-DD format.';
+  }
+  if (moveOutDate && !isValidISODate(moveOutDate)) {
+    errors.moveOutDate = 'Enter move-out date in YYYY-MM-DD format.';
+  }
+
+  if (!validStatusKeys.includes(statusNormalized)) {
+    errors.status = 'Select Upcoming, Active, Notice Period, Vacated, or Inactive status.';
   }
 
   return {
     isValid: Object.keys(errors).length === 0,
     errors,
     normalizedMobile: mobileNormalized,
+    normalizedEmergencyPhone,
+    normalizedEmergencyAltPhone,
+  };
+}
+
+/**
+ * Validates tenant document attachment metadata before storing locally in SQLite.
+ */
+export function validateTenantDocumentInput(values = {}) {
+  const errors = {};
+  const title = String(values.title || '').trim();
+  const documentType = String(values.documentType || '').trim();
+  const fileUri = String(values.fileUri || '').trim();
+
+  if (!title || title.length < 2) {
+    errors.title = 'Document title must be at least 2 characters.';
+  }
+  if (!TENANT_DOCUMENT_TYPES.includes(documentType)) {
+    errors.documentType = 'Select a valid tenant document category.';
+  }
+  if (!fileUri) {
+    errors.fileUri = 'Select a document file to attach.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
   };
 }
 

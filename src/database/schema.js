@@ -4,13 +4,15 @@
  */
 
 export const DATABASE_NAME = 'rentroost.db';
-export const LATEST_SCHEMA_VERSION = 8;
+export const LATEST_SCHEMA_VERSION = 9;
 
 export const TABLE_NAMES = {
   PROPERTIES: 'properties',
   FLATS: 'flats',
   TENANTS: 'tenants',
   TENANT_ASSIGNMENTS: 'tenant_assignments',
+  TENANT_DOCUMENTS: 'tenant_documents',
+  TENANT_ACTIVITY_LOGS: 'tenant_activity_logs',
   AGREEMENTS: 'agreements',
   DEPOSITS: 'deposits',
   DEPOSIT_TRANSACTIONS: 'deposit_transactions',
@@ -559,6 +561,132 @@ export const MIGRATIONS = [
       `ALTER TABLE landlord_profile ADD COLUMN business_email TEXT;`,
       `ALTER TABLE landlord_profile ADD COLUMN business_logo_uri TEXT;`,
       `ALTER TABLE landlord_profile ADD COLUMN business_notes TEXT;`,
+    ],
+  },
+  {
+    version: 9,
+    name: 'add_advanced_tenant_profile_lifecycle_documents_timeline',
+    disableForeignKeys: true,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS tenants_v9 (
+        id TEXT PRIMARY KEY NOT NULL,
+        full_name TEXT NOT NULL CHECK(length(trim(full_name)) > 0),
+        phone TEXT NOT NULL CHECK(length(trim(phone)) > 0),
+        email TEXT,
+        permanent_address TEXT,
+        profile_photo_uri TEXT,
+        notes TEXT,
+        emergency_contact TEXT,
+        emergency_contact_name TEXT,
+        emergency_contact_relationship TEXT,
+        emergency_contact_phone TEXT,
+        emergency_contact_alt_phone TEXT,
+        joining_date TEXT,
+        notice_date TEXT,
+        expected_move_out_date TEXT,
+        move_out_date TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(lower(status) IN ('upcoming', 'active', 'notice_period', 'vacated', 'inactive')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );`,
+      `INSERT INTO tenants_v9 (
+        id, full_name, phone, email, emergency_contact, joining_date, status, created_at, updated_at
+      )
+      SELECT
+        id,
+        full_name,
+        phone,
+        email,
+        emergency_contact,
+        joining_date,
+        CASE
+          WHEN lower(trim(COALESCE(status, 'active'))) = 'inactive' THEN 'inactive'
+          WHEN lower(trim(COALESCE(status, 'active'))) = 'upcoming' THEN 'upcoming'
+          WHEN lower(trim(COALESCE(status, 'active'))) IN ('notice_period', 'notice period') THEN 'notice_period'
+          WHEN lower(trim(COALESCE(status, 'active'))) = 'vacated' THEN 'vacated'
+          ELSE 'active'
+        END,
+        created_at,
+        updated_at
+      FROM tenants;`,
+      `DROP TABLE tenants;`,
+      `ALTER TABLE tenants_v9 RENAME TO tenants;`,
+      `CREATE INDEX IF NOT EXISTS idx_tenants_full_name ON tenants(full_name);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenants_phone ON tenants(phone);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenants_status ON tenants(status);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenants_joining_date ON tenants(joining_date);`,
+      `CREATE TABLE IF NOT EXISTS tenant_documents (
+        id TEXT PRIMARY KEY NOT NULL,
+        tenant_id TEXT NOT NULL,
+        document_type TEXT NOT NULL CHECK(document_type IN ('Rental Agreement', 'Identity Document', 'Address Proof', 'Other')),
+        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+        file_uri TEXT NOT NULL CHECK(length(trim(file_uri)) > 0),
+        file_name TEXT,
+        mime_type TEXT,
+        file_size INTEGER DEFAULT 0 CHECK(file_size IS NULL OR file_size >= 0),
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_documents_tenant_id ON tenant_documents(tenant_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_documents_type ON tenant_documents(document_type);`,
+      `CREATE TABLE IF NOT EXISTS tenant_activity_logs (
+        id TEXT PRIMARY KEY NOT NULL,
+        tenant_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+        description TEXT,
+        event_date TEXT NOT NULL,
+        dedupe_key TEXT UNIQUE,
+        metadata_json TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_activity_tenant_id ON tenant_activity_logs(tenant_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_tenant_activity_date ON tenant_activity_logs(event_date);`,
+      `ALTER TABLE notification_settings ADD COLUMN agreement_expiry_alerts INTEGER NOT NULL DEFAULT 1 CHECK(agreement_expiry_alerts IN (0, 1));`,
+      `CREATE TABLE IF NOT EXISTS notification_history_v9 (
+        id TEXT PRIMARY KEY NOT NULL,
+        dedupe_key TEXT UNIQUE,
+        title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+        message TEXT NOT NULL CHECK(length(trim(message)) > 0),
+        notification_type TEXT NOT NULL CHECK(lower(notification_type) IN ('upcoming', 'due_date', 'overdue', 'partial_payment', 'lease_expiry')),
+        tenant_id TEXT,
+        rent_record_id TEXT,
+        agreement_id TEXT,
+        tenant_name TEXT,
+        property_name TEXT,
+        flat_number TEXT,
+        scheduled_notification_id TEXT,
+        scheduled_at TEXT,
+        sent_at TEXT,
+        status TEXT NOT NULL DEFAULT 'scheduled' CHECK(lower(status) IN ('scheduled', 'sent', 'cancelled', 'in_app_only')),
+        read_status INTEGER NOT NULL DEFAULT 0 CHECK(read_status IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE SET NULL ON UPDATE CASCADE,
+        FOREIGN KEY (rent_record_id) REFERENCES payments(id) ON DELETE SET NULL ON UPDATE CASCADE,
+        FOREIGN KEY (agreement_id) REFERENCES agreements(id) ON DELETE SET NULL ON UPDATE CASCADE
+      );`,
+      `INSERT INTO notification_history_v9 (
+        id, dedupe_key, title, message, notification_type, tenant_id, rent_record_id,
+        tenant_name, property_name, flat_number, scheduled_notification_id, scheduled_at,
+        sent_at, status, read_status, created_at, updated_at
+      )
+      SELECT
+        id, dedupe_key, title, message, notification_type, tenant_id, rent_record_id,
+        tenant_name, property_name, flat_number, scheduled_notification_id, scheduled_at,
+        sent_at, status, read_status, created_at, updated_at
+      FROM notification_history;`,
+      `DROP TABLE notification_history;`,
+      `ALTER TABLE notification_history_v9 RENAME TO notification_history;`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_type ON notification_history(notification_type);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_tenant ON notification_history(tenant_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_rent_record ON notification_history(rent_record_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_agreement ON notification_history(agreement_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_scheduled_id ON notification_history(scheduled_notification_id);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_status ON notification_history(status);`,
+      `CREATE INDEX IF NOT EXISTS idx_notification_history_read ON notification_history(read_status);`,
     ],
   },
 ];

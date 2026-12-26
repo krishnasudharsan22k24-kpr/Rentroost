@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -12,27 +13,55 @@ import { Ionicons } from '@expo/vector-icons';
 import CustomButton from './CustomButton';
 import CustomInput from './CustomInput';
 import SectionHeader from './SectionHeader';
-import { COLORS, COMPONENT_STYLES, RADIUS, SPACING, TYPOGRAPHY } from '../styles/theme';
+import {
+  COLORS,
+  COMPONENT_STYLES,
+  RADIUS,
+  SPACING,
+  TYPOGRAPHY,
+} from '../styles/theme';
 import { formatINR } from '../utils/formatters';
-import { TENANT_STATUSES, validateTenantForm } from '../utils/validators';
+import {
+  deleteStoredPhoto,
+  openPhotoPermissionsSettings,
+  pickMaintenancePhoto,
+} from '../utils/maintenancePhotoStorage';
+import { formatLocalDateISO } from '../utils/rentStatus';
+import {
+  EMERGENCY_RELATIONSHIPS,
+  TENANT_STATUSES,
+  isValidISODate,
+  validateTenantForm,
+} from '../utils/validators';
 
 const DEFAULT_VALUES = {
   fullName: '',
   mobile: '',
   email: '',
+  permanentAddress: '',
+  profilePhotoUri: '',
+  notes: '',
   emergencyContact: '',
+  emergencyContactName: '',
+  emergencyContactRelationship: '',
+  emergencyContactPhone: '',
+  emergencyContactAltPhone: '',
   propertyId: '',
   propertyName: '',
   flatId: '',
   flatNumber: '',
   joiningDate: '',
+  noticeDate: '',
+  expectedMoveOutDate: '',
+  moveOutDate: '',
   monthlyRent: '',
   securityDeposit: '',
   status: 'Active',
 };
 
 /**
- * Shared tenant registration/edit form linking to Property and Flat selection screens.
+ * Shared tenant registration/edit form supporting profile photos, structured emergency contact,
+ * permanent address, notes, 5 lifecycle statuses, and property/flat assignment.
  */
 export default function TenantForm({
   initialValues,
@@ -55,6 +84,7 @@ export default function TenantForm({
       initialValues?.flatNumber
   );
   const requireAssignment = !isEditMode || hasExistingActiveAssignment;
+
   const [formValues, setFormValues] = useState(() => ({
     ...DEFAULT_VALUES,
     ...(initialValues
@@ -62,12 +92,23 @@ export default function TenantForm({
           fullName: initialValues.fullName ?? '',
           mobile: initialValues.mobile ?? '',
           email: initialValues.email ?? '',
+          permanentAddress: initialValues.permanentAddress ?? '',
+          profilePhotoUri: initialValues.profilePhotoUri ?? '',
+          notes: initialValues.notes ?? '',
           emergencyContact: initialValues.emergencyContact ?? '',
+          emergencyContactName: initialValues.emergencyContactName ?? '',
+          emergencyContactRelationship:
+            initialValues.emergencyContactRelationship ?? '',
+          emergencyContactPhone: initialValues.emergencyContactPhone ?? '',
+          emergencyContactAltPhone: initialValues.emergencyContactAltPhone ?? '',
           propertyId: initialValues.propertyId ?? '',
           propertyName: initialValues.propertyName ?? '',
           flatId: initialValues.flatId ?? '',
           flatNumber: initialValues.flatNumber ?? '',
           joiningDate: initialValues.joiningDate ?? '',
+          noticeDate: initialValues.noticeDate ?? '',
+          expectedMoveOutDate: initialValues.expectedMoveOutDate ?? '',
+          moveOutDate: initialValues.moveOutDate ?? '',
           monthlyRent:
             initialValues.monthlyRent !== undefined && initialValues.monthlyRent !== null
               ? String(initialValues.monthlyRent)
@@ -82,6 +123,10 @@ export default function TenantForm({
       : {}),
   }));
   const [errors, setErrors] = useState({});
+  const [pickingPhoto, setPickingPhoto] = useState(false);
+  const [photoPrompt, setPhotoPrompt] = useState('');
+  const [photoNotice, setPhotoNotice] = useState('');
+  const initialPhotoUri = initialValues?.profilePhotoUri || '';
 
   useEffect(() => {
     if (selectedPropertyParam) {
@@ -129,7 +174,16 @@ export default function TenantForm({
   }, [selectedFlatParam]);
 
   const updateField = (field, value) => {
-    setFormValues((prev) => ({ ...prev, [field]: value }));
+    setFormValues((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'joiningDate' && isValidISODate(value)) {
+        const today = formatLocalDateISO(new Date());
+        if (value > today && (prev.status === 'Active' || prev.status === 'Upcoming')) {
+          next.status = 'Upcoming';
+        }
+      }
+      return next;
+    });
     if (errors[field]) {
       setErrors((prev) => {
         const next = { ...prev };
@@ -137,6 +191,48 @@ export default function TenantForm({
         return next;
       });
     }
+  };
+
+  const handlePickPhoto = async (source) => {
+    setPickingPhoto(true);
+    setPhotoPrompt('');
+    setPhotoNotice('');
+    try {
+      const result = await pickMaintenancePhoto({
+        source,
+        hint: 'tenant_profile_photo',
+      });
+      if (result.permissionDenied) {
+        setPhotoPrompt(
+          result.error ||
+            'Camera or photo permission was denied. Open Android Settings to grant permission.'
+        );
+        return;
+      }
+      if (result.error) {
+        setPhotoNotice(result.error);
+        return;
+      }
+      if (result.canceled || !result.asset?.uri) return;
+
+      const prevUri = formValues.profilePhotoUri;
+      if (prevUri && prevUri !== initialPhotoUri) {
+        await deleteStoredPhoto(prevUri).catch(() => {});
+      }
+      updateField('profilePhotoUri', result.asset.uri);
+    } catch (error) {
+      setPhotoNotice(error?.message || 'Unable to select tenant profile photo.');
+    } finally {
+      setPickingPhoto(false);
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    const prevUri = formValues.profilePhotoUri;
+    if (prevUri && prevUri !== initialPhotoUri) {
+      deleteStoredPhoto(prevUri).catch(() => {});
+    }
+    updateField('profilePhotoUri', '');
   };
 
   const handleFlatPress = () => {
@@ -170,9 +266,20 @@ export default function TenantForm({
         fullName: formValues.fullName.trim(),
         mobile: result.normalizedMobile,
         email: formValues.email.trim(),
+        permanentAddress: formValues.permanentAddress.trim(),
+        profilePhotoUri: formValues.profilePhotoUri.trim(),
+        notes: formValues.notes.trim(),
         emergencyContact: formValues.emergencyContact.trim(),
+        emergencyContactName: formValues.emergencyContactName.trim(),
+        emergencyContactRelationship: formValues.emergencyContactRelationship.trim(),
+        emergencyContactPhone: result.normalizedEmergencyPhone || '',
+        emergencyContactAltPhone: result.normalizedEmergencyAltPhone || '',
         joiningDate: formValues.joiningDate.trim(),
-        monthlyRent: formValues.monthlyRent !== '' ? Number(formValues.monthlyRent) : undefined,
+        noticeDate: formValues.noticeDate.trim(),
+        expectedMoveOutDate: formValues.expectedMoveOutDate.trim(),
+        moveOutDate: formValues.moveOutDate.trim(),
+        monthlyRent:
+          formValues.monthlyRent !== '' ? Number(formValues.monthlyRent) : undefined,
         securityDeposit:
           formValues.securityDeposit !== '' ? Number(formValues.securityDeposit) : 0,
       });
@@ -181,6 +288,11 @@ export default function TenantForm({
 
   const hasProperty = Boolean(formValues.propertyId || formValues.propertyName);
   const hasFlat = Boolean(formValues.flatId || formValues.flatNumber);
+  const todayISO = formatLocalDateISO(new Date());
+  const isFutureMoveIn =
+    Boolean(formValues.joiningDate) &&
+    isValidISODate(formValues.joiningDate) &&
+    formValues.joiningDate > todayISO;
 
   return (
     <KeyboardAvoidingView
@@ -205,6 +317,68 @@ export default function TenantForm({
           </View>
         ) : null}
 
+        {/* PROFILE PHOTO */}
+        <SectionHeader title="Profile Photograph (Optional)" />
+        <View style={styles.card}>
+          <View style={styles.photoRow}>
+            {formValues.profilePhotoUri ? (
+              <Image
+                source={{ uri: formValues.profilePhotoUri }}
+                style={styles.avatarPreview}
+              />
+            ) : (
+              <View style={styles.avatarPlaceholder}>
+                <Ionicons
+                  name="person-outline"
+                  size={28}
+                  color={COLORS.secondaryText}
+                />
+              </View>
+            )}
+
+            <View style={styles.photoControls}>
+              <View style={styles.photoButtonRow}>
+                <CustomButton
+                  title={pickingPhoto ? 'Loading...' : 'Gallery'}
+                  variant="outlined"
+                  onPress={() => handlePickPhoto('library')}
+                  disabled={pickingPhoto || loading}
+                  style={styles.smallPhotoBtn}
+                />
+                <CustomButton
+                  title="Camera"
+                  variant="outlined"
+                  onPress={() => handlePickPhoto('camera')}
+                  disabled={pickingPhoto || loading}
+                  style={styles.smallPhotoBtn}
+                />
+              </View>
+              {formValues.profilePhotoUri ? (
+                <CustomButton
+                  title="Remove Photo"
+                  variant="secondary"
+                  onPress={handleRemovePhoto}
+                  disabled={loading}
+                  style={styles.removePhotoBtn}
+                />
+              ) : null}
+            </View>
+          </View>
+
+          {photoPrompt ? (
+            <View style={styles.permBox}>
+              <Text style={styles.permText}>{photoPrompt}</Text>
+              <CustomButton
+                title="Open Android Settings"
+                variant="outlined"
+                onPress={openPhotoPermissionsSettings}
+              />
+            </View>
+          ) : null}
+          {photoNotice ? <Text style={styles.errorText}>{photoNotice}</Text> : null}
+        </View>
+
+        {/* PERSONAL INFORMATION */}
         <SectionHeader title="Personal Information" />
         <View style={styles.card}>
           <CustomInput
@@ -238,16 +412,85 @@ export default function TenantForm({
           />
 
           <CustomInput
-            label="Emergency Contact"
-            value={formValues.emergencyContact}
-            onChangeText={(text) => updateField('emergencyContact', text)}
-            placeholder="Optional contact name or phone number"
-            error={errors.emergencyContact}
+            label="Permanent Address"
+            value={formValues.permanentAddress}
+            onChangeText={(text) => updateField('permanentAddress', text)}
+            placeholder="Home town / permanent residential address"
+            multiline
+          />
+
+          <CustomInput
+            label="Additional Notes"
+            value={formValues.notes}
+            onChangeText={(text) => updateField('notes', text)}
+            placeholder="Optional occupation, family size, vehicle or lease notes"
+            multiline
             style={styles.lastField}
           />
         </View>
 
-        <SectionHeader title="Rental Information" />
+        {/* EMERGENCY CONTACT INFORMATION */}
+        <SectionHeader title="Emergency Contact Information" />
+        <View style={styles.card}>
+          <CustomInput
+            label="Contact Person's Name"
+            value={formValues.emergencyContactName}
+            onChangeText={(text) => updateField('emergencyContactName', text)}
+            placeholder="e.g., Rajesh Sharma"
+            error={errors.emergencyContactName}
+          />
+
+          <Text style={styles.selectorLabel}>Relationship With Tenant</Text>
+          <View style={styles.chipWrapRow}>
+            {EMERGENCY_RELATIONSHIPS.map((rel) => {
+              const isSelected = formValues.emergencyContactRelationship === rel;
+              return (
+                <TouchableOpacity
+                  key={rel}
+                  style={[styles.relChip, isSelected ? styles.statusChipSelected : null]}
+                  onPress={() =>
+                    updateField('emergencyContactRelationship', isSelected ? '' : rel)
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Relationship ${rel}`}
+                >
+                  <Text
+                    style={[
+                      styles.statusChipText,
+                      isSelected ? styles.statusChipTextSelected : null,
+                    ]}
+                  >
+                    {rel}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <CustomInput
+            label="Emergency Phone Number"
+            value={formValues.emergencyContactPhone}
+            onChangeText={(text) => updateField('emergencyContactPhone', text)}
+            placeholder="10-digit emergency mobile number"
+            keyboardType="phone-pad"
+            maxLength={15}
+            error={errors.emergencyContactPhone}
+          />
+
+          <CustomInput
+            label="Alternative Phone Number (Optional)"
+            value={formValues.emergencyContactAltPhone}
+            onChangeText={(text) => updateField('emergencyContactAltPhone', text)}
+            placeholder="Optional secondary emergency phone"
+            keyboardType="phone-pad"
+            maxLength={15}
+            error={errors.emergencyContactAltPhone}
+            style={styles.lastField}
+          />
+        </View>
+
+        {/* RENTAL & LIFECYCLE INFORMATION */}
+        <SectionHeader title="Rental & Lifecycle Information" />
         <View style={styles.card}>
           {/* Property Selection */}
           <Text style={styles.selectorLabel}>
@@ -346,14 +589,14 @@ export default function TenantForm({
           </TouchableOpacity>
           {isEditMode ? (
             <Text style={styles.lockHint}>
-              Flat assignment history is preserved. Use End Tenancy on Tenant Details to move out or reassign.
+              Flat assignment history is preserved. Use Mark as Vacated on Tenant Details to record move-out and free this unit.
             </Text>
           ) : null}
           {errors.flat ? <Text style={styles.errorText}>{errors.flat}</Text> : null}
 
           <View style={styles.fieldTopGap}>
             <CustomInput
-              label="Joining Date"
+              label="Occupancy Start / Move-In Date"
               required={requireAssignment}
               value={formValues.joiningDate}
               onChangeText={(text) => updateField('joiningDate', text)}
@@ -363,6 +606,20 @@ export default function TenantForm({
               editable={!loading}
             />
           </View>
+
+          {isFutureMoveIn ? (
+            <View style={styles.upcomingHintBox}>
+              <Ionicons
+                name="calendar-outline"
+                size={16}
+                color={COLORS.secondaryEmerald}
+                style={styles.submitErrorIcon}
+              />
+              <Text style={styles.upcomingHintText}>
+                Future move-in date detected — lifecycle status is set to Upcoming automatically.
+              </Text>
+            </View>
+          ) : null}
 
           <View style={styles.rowFields}>
             <CustomInput
@@ -404,18 +661,18 @@ export default function TenantForm({
             />
           </View>
 
-          {/* Tenant Status */}
+          {/* Tenant Lifecycle Status */}
           <Text style={styles.selectorLabel}>
-            Tenant Status <Text style={styles.requiredMark}>*</Text>
+            Tenant Lifecycle Status <Text style={styles.requiredMark}>*</Text>
           </Text>
-          <View style={styles.statusRow}>
+          <View style={styles.chipWrapRow}>
             {TENANT_STATUSES.map((statusOption) => {
               const isSelected = formValues.status === statusOption;
               return (
                 <TouchableOpacity
                   key={statusOption}
                   style={[
-                    styles.statusChip,
+                    styles.statusChipWrap,
                     isSelected ? styles.statusChipSelected : null,
                   ]}
                   onPress={() => updateField('status', statusOption)}
@@ -437,6 +694,42 @@ export default function TenantForm({
             })}
           </View>
           {errors.status ? <Text style={styles.errorText}>{errors.status}</Text> : null}
+
+          {formValues.status === 'Notice Period' ? (
+            <View style={styles.lifecycleSubBox}>
+              <CustomInput
+                label="Notice Given Date"
+                value={formValues.noticeDate}
+                onChangeText={(text) => updateField('noticeDate', text)}
+                placeholder="YYYY-MM-DD"
+                maxLength={10}
+                error={errors.noticeDate}
+              />
+              <CustomInput
+                label="Expected Move-Out Date"
+                value={formValues.expectedMoveOutDate}
+                onChangeText={(text) => updateField('expectedMoveOutDate', text)}
+                placeholder="YYYY-MM-DD"
+                maxLength={10}
+                error={errors.expectedMoveOutDate}
+                style={styles.lastField}
+              />
+            </View>
+          ) : null}
+
+          {formValues.status === 'Vacated' ? (
+            <View style={styles.lifecycleSubBox}>
+              <CustomInput
+                label="Move-Out Date"
+                value={formValues.moveOutDate}
+                onChangeText={(text) => updateField('moveOutDate', text)}
+                placeholder="YYYY-MM-DD (defaults to today)"
+                maxLength={10}
+                error={errors.moveOutDate}
+                style={styles.lastField}
+              />
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.actionsRow}>
@@ -462,67 +755,15 @@ export default function TenantForm({
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
+  flex: { flex: 1 },
   scrollContent: {
     ...COMPONENT_STYLES.screenContentContainer,
     paddingTop: SPACING.LG,
+    paddingBottom: SPACING.XXXL,
   },
   card: {
     ...COMPONENT_STYLES.whiteCard,
-    marginBottom: SPACING.XL,
-  },
-  lastField: {
-    marginBottom: 0,
-  },
-  selectorLabel: {
-    ...COMPONENT_STYLES.inputLabel,
-  },
-  requiredMark: {
-    color: COLORS.error,
-  },
-  selectorSpacing: {
-    marginTop: SPACING.LG,
-  },
-  selectorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.input,
-    minHeight: 48,
-    paddingHorizontal: SPACING.LG,
-  },
-  selectorDisabled: {
-    backgroundColor: COLORS.surfaceAlt,
-  },
-  selectorBoxError: {
-    borderColor: COLORS.error,
-    borderWidth: 1.5,
-  },
-  selectorLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  selectorIcon: {
-    marginRight: SPACING.SM,
-  },
-  selectorValue: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.primaryText,
-    flex: 1,
-  },
-  selectorPlaceholder: {
-    color: COLORS.mutedText,
-  },
-  errorText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.error,
-    marginTop: SPACING.XS,
+    marginBottom: SPACING.XXL,
   },
   submitErrorBox: {
     flexDirection: 'row',
@@ -534,43 +775,133 @@ const styles = StyleSheet.create({
     padding: SPACING.MD,
     marginBottom: SPACING.LG,
   },
-  submitErrorIcon: {
-    marginRight: SPACING.SM,
-  },
+  submitErrorIcon: { marginRight: SPACING.SM },
   submitErrorText: {
     ...TYPOGRAPHY.caption,
     color: COLORS.error,
     fontWeight: '600',
     flex: 1,
   },
+  photoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.MD,
+  },
+  avatarPreview: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+  },
+  avatarPlaceholder: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoControls: { flex: 1 },
+  photoButtonRow: { flexDirection: 'row', gap: SPACING.SM },
+  smallPhotoBtn: { flex: 1 },
+  removePhotoBtn: { marginTop: SPACING.SM },
+  permBox: {
+    marginTop: SPACING.MD,
+    backgroundColor: COLORS.warningSoft,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    gap: SPACING.SM,
+  },
+  permText: { ...TYPOGRAPHY.caption, color: COLORS.warning, fontWeight: '600' },
+  lastField: { marginBottom: 0 },
+  selectorLabel: {
+    ...COMPONENT_STYLES.inputLabel,
+    marginBottom: SPACING.XS,
+  },
+  selectorSpacing: { marginTop: SPACING.MD },
+  requiredMark: { color: COLORS.error },
+  selectorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 48,
+    borderRadius: RADIUS.input,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.white,
+    paddingHorizontal: SPACING.MD,
+  },
+  selectorDisabled: {
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  selectorBoxError: {
+    borderColor: COLORS.error,
+  },
+  selectorLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: SPACING.SM,
+  },
+  selectorIcon: { marginRight: SPACING.SM },
+  selectorValue: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.primaryText,
+    flex: 1,
+  },
+  selectorPlaceholder: { color: COLORS.mutedText },
   lockHint: {
     ...TYPOGRAPHY.caption,
-    fontSize: 11,
     color: COLORS.secondaryText,
     marginTop: SPACING.XS,
   },
-  fieldTopGap: {
-    marginTop: SPACING.LG,
+  errorText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.error,
+    marginTop: SPACING.XS,
+  },
+  fieldTopGap: { marginTop: SPACING.LG },
+  upcomingHintBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.secondaryEmeraldSoft,
+    borderRadius: RADIUS.md,
+    padding: SPACING.SM + 2,
+    marginBottom: SPACING.MD,
+  },
+  upcomingHintText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryNavy,
+    fontWeight: '600',
+    flex: 1,
   },
   rowFields: {
     flexDirection: 'row',
     gap: SPACING.MD,
   },
-  halfField: {
-    flex: 1,
-  },
-  statusRow: {
+  halfField: { flex: 1 },
+  chipWrapRow: {
     flexDirection: 'row',
-    gap: SPACING.MD,
+    flexWrap: 'wrap',
+    gap: SPACING.SM,
+    marginBottom: SPACING.MD,
   },
-  statusChip: {
-    flex: 1,
-    paddingVertical: SPACING.SM + 2,
-    borderRadius: RADIUS.input,
+  relChip: {
+    paddingVertical: SPACING.XS + 2,
+    paddingHorizontal: SPACING.MD,
+    borderRadius: RADIUS.pill,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceAlt,
-    alignItems: 'center',
+    backgroundColor: COLORS.white,
+  },
+  statusChipWrap: {
+    paddingVertical: SPACING.SM,
+    paddingHorizontal: SPACING.MD,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.white,
   },
   statusChipSelected: {
     backgroundColor: COLORS.primaryNavy,
@@ -578,18 +909,19 @@ const styles = StyleSheet.create({
   },
   statusChipText: {
     ...TYPOGRAPHY.caption,
-    color: COLORS.primaryText,
-    fontWeight: '700',
+    color: COLORS.secondaryText,
+    fontWeight: '600',
   },
-  statusChipTextSelected: {
-    color: COLORS.white,
+  statusChipTextSelected: { color: COLORS.white },
+  lifecycleSubBox: {
+    marginTop: SPACING.SM,
+    paddingTop: SPACING.MD,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.divider,
   },
   actionsRow: {
     flexDirection: 'row',
     gap: SPACING.MD,
-    marginBottom: SPACING.LG,
   },
-  actionButton: {
-    flex: 1,
-  },
+  actionButton: { flex: 1 },
 });

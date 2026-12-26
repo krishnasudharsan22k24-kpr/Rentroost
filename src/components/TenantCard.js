@@ -1,8 +1,8 @@
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import StatusBadge from './StatusBadge';
 import { COLORS, COMPONENT_STYLES, RADIUS, SHADOWS, SPACING, TYPOGRAPHY } from '../styles/theme';
-import { formatINR } from '../utils/formatters';
+import { formatINR, formatShortDate } from '../utils/formatters';
 
 /**
  * Extracts 1-2 uppercase initials from a tenant's full name.
@@ -18,20 +18,26 @@ export function getInitials(name = '') {
 }
 
 /**
- * Reusable tenant profile card displaying initials avatar, contact info,
- * assigned property/flat, monthly INR rent, and Active/Inactive status.
+ * Reusable tenant profile card displaying avatar/photo, contact info, lifecycle status,
+ * lease expiry badge when relevant, assigned property/flat, and monthly INR rent.
  */
 export default function TenantCard({ tenant = {}, onPress, style }) {
   const {
     fullName = 'Unnamed Tenant',
     mobile = '',
     email = '',
+    profilePhotoUri = '',
     propertyName = '',
     flatNumber = '',
     lastPropertyName = '',
     lastFlatNumber = '',
+    joiningDate = '',
+    moveOutDate = '',
     monthlyRent = 0,
     status = 'Active',
+    leaseExpiryBucket = 'none',
+    leaseExpiryLabel = '',
+    latestAgreementEndDate = '',
   } = tenant;
 
   const initials = getInitials(fullName);
@@ -41,6 +47,11 @@ export default function TenantCard({ tenant = {}, onPress, style }) {
     : lastPropertyName && lastFlatNumber
     ? `Former: ${lastPropertyName} • Flat ${lastFlatNumber}`
     : propertyName || 'No flat currently assigned';
+
+  const showLeaseAlertChip =
+    leaseExpiryBucket === 'expired' ||
+    leaseExpiryBucket === 'within_30' ||
+    leaseExpiryBucket === 'within_60';
 
   return (
     <TouchableOpacity
@@ -52,9 +63,13 @@ export default function TenantCard({ tenant = {}, onPress, style }) {
       accessibilityLabel={`${fullName}, ${unitSummary}`}
     >
       <View style={styles.topRow}>
-        <View style={styles.avatarCircle}>
-          <Text style={styles.avatarText}>{initials}</Text>
-        </View>
+        {profilePhotoUri ? (
+          <Image source={{ uri: profilePhotoUri }} style={styles.avatarImage} />
+        ) : (
+          <View style={styles.avatarCircle}>
+            <Text style={styles.avatarText}>{initials}</Text>
+          </View>
+        )}
 
         <View style={styles.identityBlock}>
           <Text style={styles.tenantName} numberOfLines={1}>
@@ -102,6 +117,15 @@ export default function TenantCard({ tenant = {}, onPress, style }) {
               {unitSummary}
             </Text>
           </View>
+          {joiningDate || moveOutDate ? (
+            <Text style={styles.dateSubtext} numberOfLines={1}>
+              {moveOutDate && String(status).toLowerCase() === 'vacated'
+                ? `Moved out ${formatShortDate(moveOutDate)}`
+                : joiningDate
+                ? `Move-in ${formatShortDate(joiningDate)}`
+                : ''}
+            </Text>
+          ) : null}
         </View>
 
         <View style={styles.rentalRight}>
@@ -109,6 +133,31 @@ export default function TenantCard({ tenant = {}, onPress, style }) {
           <Text style={styles.rentAmount}>{formatINR(monthlyRent)}</Text>
         </View>
       </View>
+
+      {showLeaseAlertChip ? (
+        <View
+          style={[
+            styles.leaseAlertRow,
+            leaseExpiryBucket === 'expired' ? styles.leaseAlertExpired : null,
+          ]}
+        >
+          <Ionicons
+            name="calendar-outline"
+            size={13}
+            color={leaseExpiryBucket === 'expired' ? COLORS.error : COLORS.warning}
+            style={styles.metaIcon}
+          />
+          <Text
+            style={[
+              styles.leaseAlertText,
+              leaseExpiryBucket === 'expired' ? { color: COLORS.error } : null,
+            ]}
+          >
+            Lease {leaseExpiryLabel}
+            {latestAgreementEndDate ? ` (${formatShortDate(latestAgreementEndDate)})` : ''}
+          </Text>
+        </View>
+      ) : null}
     </TouchableOpacity>
   );
 }
@@ -124,6 +173,11 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: SPACING.MD,
     marginBottom: SPACING.MD,
+  },
+  avatarImage: {
+    width: 46,
+    height: 46,
+    borderRadius: RADIUS.pill,
   },
   avatarCircle: {
     width: 46,
@@ -183,6 +237,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flex: 1,
   },
+  dateSubtext: {
+    ...TYPOGRAPHY.caption,
+    fontSize: 11,
+    color: COLORS.secondaryText,
+    marginTop: 2,
+  },
   rentalRight: {
     alignItems: 'flex-end',
   },
@@ -194,5 +254,23 @@ const styles = StyleSheet.create({
   rentAmount: {
     ...TYPOGRAPHY.financialCompact,
     color: COLORS.primaryNavy,
+  },
+  leaseAlertRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: SPACING.SM,
+    backgroundColor: COLORS.warningSoft,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACING.SM,
+    paddingVertical: 4,
+  },
+  leaseAlertExpired: {
+    backgroundColor: COLORS.errorSoft,
+  },
+  leaseAlertText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.warning,
+    fontWeight: '600',
+    fontSize: 11,
   },
 });

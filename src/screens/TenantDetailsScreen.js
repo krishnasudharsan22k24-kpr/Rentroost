@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Image,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   ConfirmationDialog,
   CustomButton,
+  CustomInput,
   EmptyState,
   Header,
   LoadingIndicator,
@@ -19,10 +23,15 @@ import {
 } from '../components';
 import { getInitials } from '../components/TenantCard';
 import {
+  TENANT_DOCUMENT_TYPES,
+  addTenantDocument,
   deactivateTenant,
+  deleteTenantDocument,
   deleteTenantSafely,
   endTenantAssignment,
   getTenantRentalDetails,
+  markTenantVacated,
+  startTenantNoticePeriod,
 } from '../database';
 import { STACK_ROUTES, TAB_ROUTES } from '../navigation/routes';
 import {
@@ -34,6 +43,12 @@ import {
   TYPOGRAPHY,
 } from '../styles/theme';
 import { formatINR, formatShortDate } from '../utils/formatters';
+import { openPhotoPermissionsSettings } from '../utils/maintenancePhotoStorage';
+import { formatLocalDateISO } from '../utils/rentStatus';
+import {
+  pickAndPersistTenantDocument,
+  viewTenantDocument,
+} from '../utils/tenantDocumentStorage';
 
 function buildFallbackDetails(tenantObj) {
   if (!tenantObj) return null;
@@ -52,11 +67,15 @@ function buildFallbackDetails(tenantObj) {
       : null,
     latestAssignment: null,
     assignmentHistory: [],
+    rentalHistory: [],
     agreement: tenantObj.agreement || null,
+    agreements: [],
+    leaseSummary: null,
     depositSummary: null,
     rentRecords: [],
     currentMonthRent: null,
     rentSummary: null,
+    financialSummary: null,
     paymentHistory: Array.isArray(tenantObj.paymentHistory)
       ? tenantObj.paymentHistory
       : [],
@@ -67,13 +86,16 @@ function buildFallbackDetails(tenantObj) {
       totalActualExpenses: 0,
       requests: [],
     },
+    documents: [],
+    activityTimeline: [],
     depositAmount: Number(tenantObj.securityDeposit) || 0,
   };
 }
 
 /**
- * SQLite-backed tenant profile screen displaying personal details, active and historical
- * flat assignments, End Tenancy / Deactivate / Delete safety workflows, and linked sections.
+ * SQLite-backed Advanced Tenant Profile screen displaying profile photo, emergency contact,
+ * lifecycle transitions (Notice Period / Vacated), rental history, 30/60/90-day lease tracking,
+ * local documents, accurate rent financials, maintenance summary, and activity timeline.
  */
 export default function TenantDetailsScreen({ navigation, route, tenant: propTenant }) {
   const incomingTenant = propTenant || route?.params?.tenant || null;
@@ -86,8 +108,30 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
 
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [actionError, setActionError] = useState('');
-  const [confirmAction, setConfirmAction] = useState(null); // 'endTenancy' | 'deactivate' | 'delete' | null
+  const [confirmAction, setConfirmAction] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+
+  // Notice period prompt modal state
+  const [noticeModalOpen, setNoticeModalOpen] = useState(false);
+  const [noticeDateInput, setNoticeDateInput] = useState(() =>
+    formatLocalDateISO(new Date())
+  );
+  const [expectedMoveOutInput, setExpectedMoveOutInput] = useState('');
+
+  // Mark vacated confirmation / move-out date state
+  const [vacateDateInput, setVacateDateInput] = useState(() =>
+    formatLocalDateISO(new Date())
+  );
+  const [vacateModalOpen, setVacateModalOpen] = useState(false);
+
+  // Document attachment modal state
+  const [docModalOpen, setDocModalOpen] = useState(false);
+  const [docTitle, setDocTitle] = useState('');
+  const [docType, setDocType] = useState('Identity Document');
+  const [docNotes, setDocNotes] = useState('');
+  const [docBusy, setDocBusy] = useState(false);
+  const [docPermissionPrompt, setDocPermissionPrompt] = useState('');
+  const [docToDelete, setDocToDelete] = useState(null);
 
   const hasLoadedRef = useRef(false);
 
@@ -162,6 +206,107 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
     }
   };
 
+  const handleStartNoticeSubmit = async () => {
+    if (!details?.tenant?.id || actionLoading) return;
+    setActionLoading(true);
+    setActionError('');
+    try {
+      const updated = await startTenantNoticePeriod(details.tenant.id, {
+        noticeDate: noticeDateInput.trim(),
+        expectedMoveOutDate: expectedMoveOutInput.trim(),
+      });
+      setNoticeModalOpen(false);
+      setFeedbackMessage(
+        `"${updated.fullName}" marked as entering Notice Period.`
+      );
+      await loadDetails();
+    } catch (error) {
+      setActionError(error?.message || 'Unable to start notice period.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleConfirmVacated = async () => {
+    if (!details?.tenant?.id || actionLoading) return;
+    setActionLoading(true);
+    setActionError('');
+    try {
+      const updated = await markTenantVacated(details.tenant.id, {
+        moveOutDate: vacateDateInput.trim(),
+      });
+      setVacateModalOpen(false);
+      setFeedbackMessage(
+        `"${updated.fullName}" marked Vacated on ${updated.moveOutDate}. History preserved.`
+      );
+      await loadDetails();
+    } catch (error) {
+      setVacateModalOpen(false);
+      setActionError(error?.message || 'Unable to mark tenant as vacated.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleAttachDocument = async (source) => {
+    if (!details?.tenant?.id || docBusy) return;
+    setDocBusy(true);
+    setDocPermissionPrompt('');
+    setActionError('');
+    try {
+      const picked = await pickAndPersistTenantDocument({
+        source,
+        hint: `tenant_${details.tenant.id}`,
+      });
+      if (picked.permissionDenied) {
+        setDocPermissionPrompt(
+          picked.error || 'Enable file/photo permission in Android Settings.'
+        );
+        return;
+      }
+      if (picked.error) {
+        setActionError(picked.error);
+        return;
+      }
+      if (picked.canceled || !picked.asset?.uri) return;
+
+      const resolvedTitle = docTitle.trim() || picked.asset.name || docType;
+      await addTenantDocument({
+        tenantId: details.tenant.id,
+        documentType: docType,
+        title: resolvedTitle,
+        fileUri: picked.asset.uri,
+        fileName: picked.asset.name,
+        mimeType: picked.asset.mimeType,
+        fileSize: picked.asset.size,
+        notes: docNotes.trim(),
+      });
+      setDocModalOpen(false);
+      setDocTitle('');
+      setDocNotes('');
+      setFeedbackMessage(`Document "${resolvedTitle}" saved locally.`);
+      await loadDetails();
+    } catch (error) {
+      setActionError(error?.message || 'Unable to attach tenant document.');
+    } finally {
+      setDocBusy(false);
+    }
+  };
+
+  const handleOpenDocument = async (docItem) => {
+    setActionError('');
+    try {
+      await viewTenantDocument(docItem.fileUri, {
+        title: docItem.title || docItem.fileName,
+        mimeType: docItem.mimeType,
+      });
+    } catch (error) {
+      setActionError(
+        error?.message || 'Document could not be opened from local device storage.'
+      );
+    }
+  };
+
   const handleConfirmAction = async () => {
     if (!details?.tenant?.id || actionLoading) return;
     setActionLoading(true);
@@ -181,6 +326,12 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
         setFeedbackMessage(
           `Tenant "${updated.fullName}" marked Inactive while preserving history.`
         );
+        await loadDetails();
+      } else if (confirmAction === 'deleteDoc' && docToDelete?.id) {
+        await deleteTenantDocument(docToDelete.id);
+        setDocToDelete(null);
+        setConfirmAction(null);
+        setFeedbackMessage(`Removed document "${docToDelete.title}".`);
         await loadDetails();
       } else if (confirmAction === 'delete') {
         const targetName = details.tenant.fullName;
@@ -244,47 +395,50 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
     tenant,
     activeAssignment,
     latestAssignment,
+    rentalHistory = [],
     assignmentHistory = [],
     agreement,
     depositSummary = null,
     currentMonthRent = null,
     rentSummary = null,
+    financialSummary = null,
     paymentHistory = [],
+    documents = [],
+    activityTimeline = [],
     depositAmount = 0,
   } = details;
 
+  const displayRental = activeAssignment || latestAssignment || tenant;
   const focusRent = rentSummary?.focusRent || currentMonthRent || null;
-  const displayedMonthlyRent =
-    focusRent?.expectedAmount ??
-    agreement?.monthlyRent ??
-    displayRental?.monthlyRent ??
-    0;
-  const displayedRentPaid =
-    rentSummary?.totalPaid ?? focusRent?.paidAmount ?? 0;
-  const displayedRentOutstanding =
-    rentSummary?.totalOutstanding ?? focusRent?.outstandingBalance ?? 0;
-  const displayedRentStatus = focusRent?.badgeStatus || focusRent?.status || (displayedMonthlyRent > 0 ? 'Unpaid' : 'Pending');
-  const displayedRentLabel = focusRent?.badgeLabel || (focusRent ? undefined : 'Not Generated');
+  const finExpected = financialSummary?.totalRentExpected ?? rentSummary?.totalExpected ?? 0;
+  const finCollected = financialSummary?.totalRentCollected ?? rentSummary?.totalPaid ?? 0;
+  const finOutstanding =
+    financialSummary?.totalOutstandingRent ?? rentSummary?.totalOutstanding ?? 0;
+  const finOverdue = financialSummary?.totalOverdueRent ?? rentSummary?.totalOverdue ?? 0;
+  const finLatestPayDate = financialSummary?.latestPaymentDate || '';
 
   const depositOriginal = depositSummary?.originalDeposit ?? depositAmount;
   const depositRefunded = depositSummary?.refundedAmount ?? 0;
   const depositRemaining = depositSummary?.remainingBalance ?? depositOriginal;
-  const depositBadgeStatus = depositSummary?.badgeStatus || (depositRemaining > 0 ? 'Paid' : 'Pending');
-  const depositStatusLabel = depositSummary?.statusLabel || (depositOriginal > 0 ? 'Held' : 'Pending');
+  const depositBadgeStatus =
+    depositSummary?.badgeStatus || (depositRemaining > 0 ? 'Paid' : 'Pending');
+  const depositStatusLabel =
+    depositSummary?.statusLabel || (depositOriginal > 0 ? 'Held' : 'Pending');
 
-  const displayRental = activeAssignment || latestAssignment || tenant;
   const initials = getInitials(tenant.fullName);
-  const assignmentStatusLabel = activeAssignment
-    ? 'Active'
-    : latestAssignment
-    ? latestAssignment.status || 'Completed'
-    : 'Unassigned';
+  const shownHistoryList = rentalHistory.length > 0 ? rentalHistory : assignmentHistory;
+  const showNoticeAction =
+    tenant.rawStatus === 'active' || tenant.rawStatus === 'upcoming';
+  const showVacateAction =
+    tenant.rawStatus === 'active' ||
+    tenant.rawStatus === 'upcoming' ||
+    tenant.rawStatus === 'notice_period';
 
   const dialogConfig =
     confirmAction === 'endTenancy'
       ? {
           title: 'End Tenancy?',
-          description: `Ending tenancy for "${tenant.fullName}" (Flat ${activeAssignment?.flatNumber || tenant.flatNumber}) will mark the flat Vacant while preserving tenant, assignment, and financial history.`,
+          description: `Ending tenancy for "${tenant.fullName}" (Flat ${activeAssignment?.flatNumber || tenant.flatNumber}) marks the flat Vacant while preserving tenant, assignment, and financial history.`,
           confirmText: 'End Tenancy',
           confirmVariant: 'danger',
         }
@@ -299,10 +453,17 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
           confirmText: 'Deactivate',
           confirmVariant: 'danger',
         }
+      : confirmAction === 'deleteDoc'
+      ? {
+          title: 'Remove Tenant Document?',
+          description: `Remove "${docToDelete?.title || 'this document'}" from "${tenant.fullName}"'s profile?`,
+          confirmText: 'Remove',
+          confirmVariant: 'danger',
+        }
       : confirmAction === 'delete'
       ? {
           title: 'Delete Tenant?',
-          description: `Permanent deletion is only allowed when "${tenant.fullName}" has zero flat assignments, agreements, deposits, or payment records. Otherwise deletion is safely blocked.`,
+          description: `Permanent deletion is only permitted when "${tenant.fullName}" has zero flat assignments, agreements, deposits, rent, payment, or maintenance records. Otherwise, mark them Vacated or Inactive to preserve history.`,
           confirmText: 'Delete Tenant',
           confirmVariant: 'danger',
         }
@@ -312,9 +473,7 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
     <View style={styles.screen}>
       <Header
         title="Tenant Details"
-        subtitle={
-          displayRental?.propertyName || tenant.propertyName || 'Tenant Profile'
-        }
+        subtitle={displayRental?.propertyName || tenant.propertyName || 'Tenant Profile'}
         showBack
         onBackPress={handleBack}
       />
@@ -370,16 +529,31 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
           </View>
         ) : null}
 
-        {/* PROFILE SECTION */}
+        {/* HERO PROFILE SECTION */}
         <View style={styles.profileCard}>
           <View style={styles.profileTop}>
-            <View style={styles.avatarCircle}>
-              <Text style={styles.avatarText}>{initials}</Text>
-            </View>
+            {tenant.profilePhotoUri && tenant.profilePhotoAvailable !== false ? (
+              <Image
+                source={{ uri: tenant.profilePhotoUri }}
+                style={styles.heroAvatarImage}
+              />
+            ) : (
+              <View style={styles.avatarCircle}>
+                <Text style={styles.avatarText}>{initials}</Text>
+              </View>
+            )}
             <StatusBadge status={tenant.status || 'Active'} size="sm" />
           </View>
 
           <Text style={styles.profileName}>{tenant.fullName}</Text>
+          {displayRental?.propertyName ? (
+            <Text style={styles.heroUnitSubtitle}>
+              {displayRental.propertyName}
+              {displayRental.flatNumber && displayRental.flatNumber !== '—'
+                ? ` • Flat ${displayRental.flatNumber}`
+                : ''}
+            </Text>
+          ) : null}
 
           <View style={styles.contactRow}>
             <Ionicons
@@ -402,131 +576,473 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
               {tenant.email || 'No email address'}
             </Text>
           </View>
+
+          {tenant.profilePhotoUri && tenant.profilePhotoAvailable === false ? (
+            <Text style={styles.heroPhotoMissing}>
+              Profile photo file missing from device storage. Edit profile to re-attach.
+            </Text>
+          ) : null}
         </View>
 
-        {/* PERSONAL INFORMATION */}
-        <SectionHeader title="Personal Information" />
+        {/* PERSONAL & LIFECYCLE DETAILS */}
+        <SectionHeader
+          title="Personal & Lifecycle Profile"
+          actionLabel="Edit"
+          onActionPress={() =>
+            navigation?.navigate(STACK_ROUTES.EDIT_TENANT, {
+              tenantId: tenant.id,
+              tenant,
+            })
+          }
+        />
         <View style={styles.card}>
           <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Emergency Contact</Text>
-            <Text style={styles.detailValue}>
-              {tenant.emergencyContact || 'Not provided'}
-            </Text>
+            <Text style={styles.detailLabel}>Tenant Status</Text>
+            <StatusBadge status={tenant.status || 'Active'} size="sm" />
           </View>
           <View style={styles.rowDivider} />
           <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Joining Date</Text>
+            <Text style={styles.detailLabel}>Occupancy Start Date</Text>
             <Text style={styles.detailValue}>
               {displayRental?.joiningDate || tenant.joiningDate
                 ? formatShortDate(displayRental?.joiningDate || tenant.joiningDate)
                 : 'Not set'}
             </Text>
           </View>
-        </View>
-
-        {/* RENTAL INFORMATION */}
-        <SectionHeader title="Rental Information" />
-        <View style={styles.card}>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Assignment Status</Text>
-            <StatusBadge
-              status={
-                assignmentStatusLabel === 'Unassigned'
-                  ? 'Inactive'
-                  : assignmentStatusLabel === 'Completed'
-                  ? 'Completed'
-                  : 'Active'
-              }
-              label={assignmentStatusLabel}
-              size="sm"
-            />
-          </View>
-          <View style={styles.rowDivider} />
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Property</Text>
-            <Text style={styles.detailValue}>
-              {displayRental?.propertyName || 'No active assignment'}
-            </Text>
-          </View>
-          <View style={styles.rowDivider} />
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Flat Number</Text>
-            <Text style={styles.detailValue}>
-              {displayRental?.flatNumber && displayRental.flatNumber !== '—'
-                ? `Flat ${displayRental.flatNumber}`
-                : '—'}
-            </Text>
-          </View>
-          <View style={styles.rowDivider} />
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Monthly Rent</Text>
-            <Text style={[styles.detailValue, styles.amountValue]}>
-              {formatINR(displayRental?.monthlyRent ?? tenant.monthlyRent)}
-            </Text>
-          </View>
-          <View style={styles.rowDivider} />
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Security Deposit</Text>
-            <Text style={[styles.detailValue, styles.amountValue]}>
-              {formatINR(displayRental?.securityDeposit ?? depositAmount)}
-            </Text>
-          </View>
-          {latestAssignment?.endDate && !activeAssignment ? (
+          {tenant.noticeDate ? (
             <>
               <View style={styles.rowDivider} />
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Move-out Date</Text>
+                <Text style={styles.detailLabel}>Notice Started</Text>
                 <Text style={styles.detailValue}>
-                  {formatShortDate(latestAssignment.endDate)}
+                  {formatShortDate(tenant.noticeDate)}
                 </Text>
               </View>
             </>
           ) : null}
+          {tenant.expectedMoveOutDate ? (
+            <>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Expected Move-Out</Text>
+                <Text style={styles.detailValue}>
+                  {formatShortDate(tenant.expectedMoveOutDate)}
+                </Text>
+              </View>
+            </>
+          ) : null}
+          {tenant.moveOutDate ? (
+            <>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Move-Out Date</Text>
+                <Text style={styles.detailValue}>
+                  {formatShortDate(tenant.moveOutDate)}
+                </Text>
+              </View>
+            </>
+          ) : null}
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Permanent Address</Text>
+            <Text style={styles.detailValue}>
+              {tenant.permanentAddress || 'Not provided'}
+            </Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Additional Notes</Text>
+            <Text style={styles.detailValue}>
+              {tenant.notes || 'None added'}
+            </Text>
+          </View>
         </View>
 
-        {/* ASSIGNMENT HISTORY */}
+        {/* EMERGENCY CONTACT INFORMATION */}
         <SectionHeader
-          title="Assignment History"
-          subtitle={`${assignmentHistory.length} ${
-            assignmentHistory.length === 1 ? 'record' : 'records'
+          title="Emergency Contact"
+          actionLabel="Edit"
+          onActionPress={() =>
+            navigation?.navigate(STACK_ROUTES.EDIT_TENANT, {
+              tenantId: tenant.id,
+              tenant,
+            })
+          }
+        />
+        <View style={styles.card}>
+          {tenant.emergencyContactName ||
+          tenant.emergencyContactPhone ||
+          tenant.emergencyContact ? (
+            <>
+              {tenant.emergencyContactName ? (
+                <>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Contact Person</Text>
+                    <Text style={styles.detailValue}>
+                      {tenant.emergencyContactName}
+                    </Text>
+                  </View>
+                  <View style={styles.rowDivider} />
+                </>
+              ) : null}
+              {tenant.emergencyContactRelationship ? (
+                <>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Relationship</Text>
+                    <Text style={styles.detailValue}>
+                      {tenant.emergencyContactRelationship}
+                    </Text>
+                  </View>
+                  <View style={styles.rowDivider} />
+                </>
+              ) : null}
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Primary Phone</Text>
+                <Text style={styles.detailValue}>
+                  {tenant.emergencyContactPhone || tenant.emergencyContact || '—'}
+                </Text>
+              </View>
+              {tenant.emergencyContactAltPhone ? (
+                <>
+                  <View style={styles.rowDivider} />
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Alternative Phone</Text>
+                    <Text style={styles.detailValue}>
+                      {tenant.emergencyContactAltPhone}
+                    </Text>
+                  </View>
+                </>
+              ) : null}
+            </>
+          ) : (
+            <View style={styles.inlineNotice}>
+              <Ionicons
+                name="call-outline"
+                size={18}
+                color={COLORS.secondaryText}
+                style={styles.inlineNoticeIcon}
+              />
+              <Text style={styles.inlineNoticeText}>
+                No emergency contact recorded. Tap Edit to add a contact name, relationship, and phone.
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* FINANCIAL SUMMARY (COLLECTED RENT VS DEPOSITS STRICTLY SEPARATED) */}
+        <SectionHeader
+          title="Tenant Financial Summary"
+          subtitle="Rent & Payment Summary"
+          actionLabel={focusRent?.outstandingBalance > 0 ? 'Record Payment' : 'Payments'}
+          onActionPress={() =>
+            focusRent?.outstandingBalance > 0
+              ? navigation?.navigate(STACK_ROUTES.RECORD_PAYMENT, {
+                  rentRecordId: focusRent.id,
+                  rentRecord: focusRent,
+                  tenantId: tenant.id,
+                })
+              : navigation?.navigate(STACK_ROUTES.MAIN_TABS, {
+                  screen: TAB_ROUTES.PAYMENTS,
+                })
+          }
+        />
+        <View style={styles.card}>
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Total Rent Expected</Text>
+            <Text style={styles.detailValue}>{formatINR(finExpected)}</Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Total Rent Collected</Text>
+            <Text style={[styles.detailValue, { color: COLORS.success }]}>
+              {formatINR(finCollected)}
+            </Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Outstanding Balance</Text>
+            <Text
+              style={[
+                styles.detailValue,
+                { color: finOutstanding > 0 ? COLORS.warning : COLORS.success },
+              ]}
+            >
+              {formatINR(finOutstanding)}
+            </Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Overdue Rent</Text>
+            <Text
+              style={[
+                styles.detailValue,
+                { color: finOverdue > 0 ? COLORS.error : COLORS.secondaryText },
+              ]}
+            >
+              {formatINR(finOverdue)}
+            </Text>
+          </View>
+          {focusRent ? (
+            <>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>
+                  Current Rent ({focusRent.monthLabel || 'Monthly'})
+                </Text>
+                <StatusBadge
+                  status={focusRent.badgeStatus || focusRent.status || 'Pending'}
+                  label={focusRent.badgeLabel}
+                  size="sm"
+                />
+              </View>
+            </>
+          ) : null}
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Security Deposit Held (Separate)</Text>
+            <Text style={[styles.detailValue, styles.amountValue]}>
+              {formatINR(depositRemaining)}
+            </Text>
+          </View>
+          <View style={styles.rowDivider} />
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>Latest Payment Date</Text>
+            <Text style={styles.detailValue}>
+              {finLatestPayDate ? formatShortDate(finLatestPayDate) : 'No payments yet'}
+            </Text>
+          </View>
+        </View>
+
+        {/* LEASE EXPIRY TRACKING */}
+        <SectionHeader
+          title="Lease Expiry & Agreement"
+          actionLabel={agreement?.id ? 'View Details' : 'Agreements'}
+          onActionPress={() =>
+            agreement?.id
+              ? navigation?.navigate(STACK_ROUTES.AGREEMENT_DETAILS, {
+                  agreementId: agreement.id,
+                  agreement,
+                })
+              : navigation?.navigate(STACK_ROUTES.AGREEMENTS, {
+                  tenantId: tenant.id,
+                  tenant,
+                })
+          }
+        />
+        <View style={styles.card}>
+          {agreement ? (
+            <>
+              {agreement.agreementNumber ? (
+                <>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Agreement No.</Text>
+                    <Text style={styles.detailValue}>{agreement.agreementNumber}</Text>
+                  </View>
+                  <View style={styles.rowDivider} />
+                </>
+              ) : null}
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Start Date</Text>
+                <Text style={styles.detailValue}>
+                  {formatShortDate(agreement.startDate)}
+                </Text>
+              </View>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Expiry Date</Text>
+                <Text style={styles.detailValue}>
+                  {formatShortDate(agreement.endDate)}
+                </Text>
+              </View>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Remaining Lease Duration</Text>
+                <Text
+                  style={[
+                    styles.detailValue,
+                    {
+                      color:
+                        agreement.expiryBucket === 'expired'
+                          ? COLORS.error
+                          : agreement.expiryBucket === 'within_30'
+                          ? COLORS.warning
+                          : COLORS.primaryNavy,
+                    },
+                  ]}
+                >
+                  {agreement.durationText || '—'}
+                </Text>
+              </View>
+              <View style={styles.rowDivider} />
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Expiry Window & Status</Text>
+                <StatusBadge
+                  status={agreement.status || 'Active'}
+                  label={
+                    agreement.expiryLabel
+                      ? `${agreement.status} • ${agreement.expiryLabel}`
+                      : agreement.status
+                  }
+                  size="sm"
+                />
+              </View>
+            </>
+          ) : (
+            <View style={styles.inlineNotice}>
+              <Ionicons
+                name="document-text-outline"
+                size={18}
+                color={COLORS.secondaryText}
+                style={styles.inlineNoticeIcon}
+              />
+              <Text style={styles.inlineNoticeText}>
+                No rental agreement linked yet. Create one in Agreements to track 30/60/90-day expiry reminders.
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* RENTAL & ASSIGNMENT HISTORY */}
+        <SectionHeader
+          title="Rental & Assignment History"
+          subtitle={`${shownHistoryList.length} ${
+            shownHistoryList.length === 1 ? 'record' : 'records'
           }`}
         />
-        {assignmentHistory.length > 0 ? (
+        {shownHistoryList.length > 0 ? (
           <View style={styles.card}>
-            {assignmentHistory.map((item, idx) => (
+            {shownHistoryList.map((item, idx) => (
               <View
                 key={item.id}
                 style={[
-                  styles.paymentRow,
-                  idx < assignmentHistory.length - 1 ? styles.historyRowBorder : null,
+                  styles.rentalHistoryItem,
+                  idx < shownHistoryList.length - 1 ? styles.historyRowBorder : null,
                 ]}
               >
-                <View style={styles.historyCopy}>
+                <View style={styles.rentalHistoryTop}>
                   <Text style={styles.paymentMonth}>
                     {item.propertyName} • Flat {item.flatNumber}
                   </Text>
-                  <Text style={styles.paymentDate}>
-                    {formatShortDate(item.joiningDate)} –{' '}
-                    {item.endDate ? formatShortDate(item.endDate) : 'Present'}
-                  </Text>
-                </View>
-                <View style={styles.paymentRight}>
-                  <Text style={styles.amountValue}>{formatINR(item.monthlyRent)}</Text>
                   <StatusBadge status={item.status || 'Active'} size="sm" />
                 </View>
+                <Text style={styles.paymentDate}>
+                  Move-in: {formatShortDate(item.moveInDate || item.joiningDate)} • Move-out:{' '}
+                  {item.moveOutDate || item.endDate
+                    ? formatShortDate(item.moveOutDate || item.endDate)
+                    : 'Present'}
+                </Text>
+                <Text style={styles.paymentDate}>
+                  Rent: {formatINR(item.monthlyRent)} • Deposit: {formatINR(item.securityDeposit)}
+                </Text>
+                {item.agreementStartDate ? (
+                  <Text style={styles.paymentDate}>
+                    Lease ({item.agreementNumber || 'Agreement'}):{' '}
+                    {formatShortDate(item.agreementStartDate)} –{' '}
+                    {formatShortDate(item.agreementEndDate)} ({item.agreementStatus})
+                  </Text>
+                ) : null}
               </View>
             ))}
           </View>
         ) : (
           <EmptyState
             iconName="home-outline"
-            title="No flat assignments recorded"
-            description="Past and active flat assignments for this tenant appear here."
+            title="No rental history recorded"
+            description="Current and previous flat stays for this tenant remain preserved here."
             style={styles.sectionGap}
           />
         )}
 
-        {/* SECURITY DEPOSIT INFORMATION */}
+        {/* TENANT DOCUMENTS (LOCAL DEVICE STORAGE ONLY) */}
+        <SectionHeader
+          title="Tenant Documents"
+          subtitle={`${documents.length} attached`}
+          actionLabel="+ Attach"
+          onActionPress={() => {
+            setDocPermissionPrompt('');
+            setDocModalOpen(true);
+          }}
+        />
+        <View style={styles.card}>
+          <View style={styles.docPrivacyBox}>
+            <Ionicons
+              name="lock-closed-outline"
+              size={16}
+              color={COLORS.primaryNavy}
+              style={styles.inlineNoticeIcon}
+            />
+            <Text style={styles.docPrivacyText}>
+              Documents stay private in app storage on this device and are never uploaded externally. Local document files are referenced by path and are not embedded inside JSON database backups.
+            </Text>
+          </View>
+
+          {documents.length > 0 ? (
+            documents.map((docItem, idx) => (
+              <View
+                key={docItem.id}
+                style={[
+                  styles.docRow,
+                  idx < documents.length - 1 ? styles.historyRowBorder : null,
+                ]}
+              >
+                <View style={styles.historyCopy}>
+                  <Text style={styles.paymentMonth}>{docItem.title}</Text>
+                  <Text style={styles.paymentDate}>
+                    {docItem.documentType} • {docItem.fileName}
+                    {docItem.fileSize > 0
+                      ? ` (${Math.max(1, Math.round(docItem.fileSize / 1024))} KB)`
+                      : ''}
+                  </Text>
+                  {!docItem.fileExists ? (
+                    <Text style={styles.missingFileText}>
+                      File missing from device storage
+                    </Text>
+                  ) : null}
+                </View>
+
+                <View style={styles.docActions}>
+                  <TouchableOpacity
+                    style={styles.docIconBtn}
+                    onPress={() => handleOpenDocument(docItem)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${docItem.title}`}
+                  >
+                    <Ionicons
+                      name="open-outline"
+                      size={18}
+                      color={COLORS.primaryNavy}
+                    />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.docIconBtn}
+                    onPress={() => {
+                      setDocToDelete(docItem);
+                      setConfirmAction('deleteDoc');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${docItem.title}`}
+                  >
+                    <Ionicons
+                      name="trash-outline"
+                      size={18}
+                      color={COLORS.error}
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))
+          ) : (
+            <EmptyState
+              iconName="folder-open-outline"
+              title="No documents attached"
+              description="Attach tenant ID proof, address proof, or rental documents privately on-device."
+              actionLabel="Attach Document"
+              onActionPress={() => setDocModalOpen(true)}
+            />
+          )}
+        </View>
+
+        {/* SECURITY DEPOSIT LEDGER */}
         <SectionHeader
           title="Security Deposit"
           actionLabel={depositSummary?.depositId ? 'View Ledger' : 'Deposits'}
@@ -579,136 +1095,7 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
           ) : null}
         </View>
 
-        {/* RENTAL AGREEMENT */}
-        <SectionHeader
-          title="Rental Agreement"
-          actionLabel={agreement?.id ? 'View Details' : 'Agreements'}
-          onActionPress={() =>
-            agreement?.id
-              ? navigation?.navigate(STACK_ROUTES.AGREEMENT_DETAILS, {
-                  agreementId: agreement.id,
-                  agreement,
-                })
-              : navigation?.navigate(STACK_ROUTES.AGREEMENTS, {
-                  tenantId: tenant.id,
-                  tenant,
-                })
-          }
-        />
-        <View style={styles.card}>
-          {agreement ? (
-            <>
-              {agreement.agreementNumber ? (
-                <>
-                  <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>Agreement No.</Text>
-                    <Text style={styles.detailValue}>{agreement.agreementNumber}</Text>
-                  </View>
-                  <View style={styles.rowDivider} />
-                </>
-              ) : null}
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Lease Term</Text>
-                <Text style={styles.detailValue}>
-                  {formatShortDate(agreement.startDate)} –{' '}
-                  {formatShortDate(agreement.endDate)}
-                </Text>
-              </View>
-              <View style={styles.rowDivider} />
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Monthly Rent</Text>
-                <Text style={styles.detailValue}>{formatINR(agreement.monthlyRent)}</Text>
-              </View>
-              <View style={styles.rowDivider} />
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Agreement Status</Text>
-                <StatusBadge
-                  status={agreement.status || 'Active'}
-                  size="sm"
-                />
-              </View>
-            </>
-          ) : (
-            <View style={styles.inlineNotice}>
-              <Ionicons
-                name="document-text-outline"
-                size={18}
-                color={COLORS.secondaryText}
-                style={styles.inlineNoticeIcon}
-              />
-              <Text style={styles.inlineNoticeText}>
-                No rental agreement linked yet. Create one in Agreement Management to track lease terms and deposits.
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* CURRENT MONTH RENT & PAYMENT SUMMARY */}
-        <SectionHeader
-          title="Rent & Payment Summary"
-          actionLabel={focusRent?.outstandingBalance > 0 ? 'Record Payment' : 'Payments'}
-          onActionPress={() =>
-            focusRent?.outstandingBalance > 0
-              ? navigation?.navigate(STACK_ROUTES.RECORD_PAYMENT, {
-                  rentRecordId: focusRent.id,
-                  rentRecord: focusRent,
-                  tenantId: tenant.id,
-                })
-              : navigation?.navigate(STACK_ROUTES.MAIN_TABS, {
-                  screen: TAB_ROUTES.PAYMENTS,
-                })
-          }
-        />
-        <View style={styles.card}>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>
-              Current Rent ({focusRent?.monthLabel || 'Monthly'})
-            </Text>
-            <Text style={styles.detailValue}>{formatINR(displayedMonthlyRent)}</Text>
-          </View>
-          <View style={styles.rowDivider} />
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Total Amount Paid</Text>
-            <Text style={[styles.detailValue, { color: COLORS.success }]}>
-              {formatINR(displayedRentPaid)}
-            </Text>
-          </View>
-          <View style={styles.rowDivider} />
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Outstanding Balance</Text>
-            <Text
-              style={[
-                styles.detailValue,
-                {
-                  color:
-                    displayedRentOutstanding > 0 ? COLORS.warning : COLORS.success,
-                },
-              ]}
-            >
-              {formatINR(displayedRentOutstanding)}
-            </Text>
-          </View>
-          <View style={styles.rowDivider} />
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Payment Status</Text>
-            <StatusBadge
-              status={displayedRentStatus}
-              label={displayedRentLabel}
-              size="sm"
-            />
-          </View>
-          {focusRent?.dueDate ? (
-            <>
-              <View style={styles.rowDivider} />
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Due Date</Text>
-                <Text style={styles.detailValue}>{formatShortDate(focusRent.dueDate)}</Text>
-              </View>
-            </>
-          ) : null}
-        </View>
-
-        {/* PAYMENT HISTORY */}
+        {/* RECENT PAYMENT HISTORY */}
         <SectionHeader
           title="Payment History"
           actionLabel="Full History"
@@ -818,26 +1205,66 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
               />
             </TouchableOpacity>
           ))}
-          {(details.maintenanceSummary?.requests || []).length > 3 ? (
-            <CustomButton
-              title="View Full Tenant Maintenance History"
-              variant="outlined"
-              size="sm"
-              onPress={() =>
-                navigation?.navigate(STACK_ROUTES.MAINTENANCE_HISTORY, {
-                  tenantId: tenant.id,
-                })
-              }
-              style={styles.maintAllBtn}
-            />
-          ) : null}
         </View>
 
-        {/* ACTIONS */}
-        <SectionHeader title="Tenant Actions" />
+        {/* TENANT ACTIVITY TIMELINE */}
+        <SectionHeader
+          title="Activity Timeline"
+          subtitle={`${activityTimeline.length} events`}
+        />
+        {activityTimeline.length > 0 ? (
+          <View style={styles.card}>
+            {activityTimeline.map((evt, idx) => (
+              <View
+                key={evt.id}
+                style={[
+                  styles.timelineRow,
+                  idx < activityTimeline.length - 1 ? styles.historyRowBorder : null,
+                ]}
+              >
+                <View style={styles.timelineDotBox}>
+                  <Ionicons
+                    name={evt.icon || 'time-outline'}
+                    size={16}
+                    color={
+                      evt.tone === 'error'
+                        ? COLORS.error
+                        : evt.tone === 'warning'
+                        ? COLORS.warning
+                        : evt.tone === 'success' || evt.tone === 'emerald'
+                        ? COLORS.secondaryEmerald
+                        : COLORS.primaryNavy
+                    }
+                  />
+                </View>
+                <View style={styles.historyCopy}>
+                  <View style={styles.rentalHistoryTop}>
+                    <Text style={styles.paymentMonth}>{evt.title}</Text>
+                    <Text style={styles.timelineDate}>
+                      {formatShortDate(evt.eventDate)}
+                    </Text>
+                  </View>
+                  {evt.description ? (
+                    <Text style={styles.paymentDate}>{evt.description}</Text>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <EmptyState
+            iconName="time-outline"
+            title="No activity recorded yet"
+            description="Tenant registrations, agreements, payments, notice periods, and repairs appear chronologically here."
+            style={styles.sectionGap}
+          />
+        )}
+
+        {/* LIFECYCLE & PROFILE ACTIONS */}
+        <SectionHeader title="Lifecycle & Profile Actions" />
         <View style={styles.card}>
           <CustomButton
-            title="Edit Tenant"
+            title="Edit Tenant Profile"
             variant="primary"
             leftIcon={<Ionicons name="create-outline" size={18} color={COLORS.white} />}
             onPress={() =>
@@ -850,16 +1277,39 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
             style={styles.buttonGap}
           />
 
-          {activeAssignment ? (
+          {showNoticeAction ? (
             <CustomButton
-              title="End Tenancy"
+              title="Start Notice Period"
+              variant="outlined"
+              leftIcon={
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={18}
+                  color={COLORS.warning}
+                />
+              }
+              onPress={() => {
+                setNoticeDateInput(formatLocalDateISO(new Date()));
+                setExpectedMoveOutInput('');
+                setNoticeModalOpen(true);
+              }}
+              fullWidth
+              style={styles.buttonGap}
+            />
+          ) : null}
+
+          {showVacateAction ? (
+            <CustomButton
+              title="Mark as Vacated"
               variant="danger"
               leftIcon={
                 <Ionicons name="log-out-outline" size={18} color={COLORS.white} />
               }
               onPress={() => {
-                setActionError('');
-                setConfirmAction('endTenancy');
+                setVacateDateInput(
+                  tenant.expectedMoveOutDate || formatLocalDateISO(new Date())
+                );
+                setVacateModalOpen(true);
               }}
               fullWidth
               style={styles.buttonGap}
@@ -867,14 +1317,15 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
           ) : null}
 
           <CustomButton
-            title="View Payments"
+            title="Attach Tenant Document"
             variant="secondary"
-            leftIcon={<Ionicons name="wallet-outline" size={18} color={COLORS.white} />}
-            onPress={() =>
-              navigation?.navigate(STACK_ROUTES.MAIN_TABS, {
-                screen: TAB_ROUTES.PAYMENTS,
-              })
+            leftIcon={
+              <Ionicons name="document-attach-outline" size={18} color={COLORS.white} />
             }
+            onPress={() => {
+              setDocPermissionPrompt('');
+              setDocModalOpen(true);
+            }}
             fullWidth
             style={styles.buttonGap}
           />
@@ -925,13 +1376,23 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
             style={styles.buttonGap}
           />
 
+          {activeAssignment ? (
+            <CustomButton
+              title="End Tenancy"
+              variant="outlined"
+              onPress={() => {
+                setActionError('');
+                setConfirmAction('endTenancy');
+              }}
+              fullWidth
+              style={styles.buttonGap}
+            />
+          ) : null}
+
           {tenant.status === 'Active' ? (
             <CustomButton
               title="Deactivate Tenant"
               variant="outlined"
-              leftIcon={
-                <Ionicons name="pause-circle-outline" size={18} color={COLORS.primaryNavy} />
-              }
               onPress={() => {
                 setActionError('');
                 setConfirmAction('deactivate');
@@ -957,6 +1418,209 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
         </View>
       </ScrollView>
 
+      {/* NOTICE PERIOD MODAL */}
+      {noticeModalOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => !actionLoading && setNoticeModalOpen(false)}
+        >
+          <TouchableWithoutFeedback
+            onPress={() => !actionLoading && setNoticeModalOpen(false)}
+          >
+            <View style={styles.modalBackdrop}>
+              <TouchableWithoutFeedback>
+                <View style={styles.modalCard}>
+                  <Text style={styles.modalTitle}>Start Notice Period</Text>
+                  <Text style={styles.modalDesc}>
+                    Marks &quot;{tenant.fullName}&quot; as entering their notice period while preserving occupancy & rent billing until move-out.
+                  </Text>
+                  <CustomInput
+                    label="Notice Date"
+                    value={noticeDateInput}
+                    onChangeText={setNoticeDateInput}
+                    placeholder="YYYY-MM-DD"
+                    maxLength={10}
+                  />
+                  <CustomInput
+                    label="Expected Move-Out Date (Optional)"
+                    value={expectedMoveOutInput}
+                    onChangeText={setExpectedMoveOutInput}
+                    placeholder="YYYY-MM-DD"
+                    maxLength={10}
+                  />
+                  <View style={styles.modalBtnRow}>
+                    <CustomButton
+                      title="Cancel"
+                      variant="outlined"
+                      onPress={() => setNoticeModalOpen(false)}
+                      disabled={actionLoading}
+                      style={styles.halfBtn}
+                    />
+                    <CustomButton
+                      title="Confirm Notice"
+                      variant="primary"
+                      onPress={handleStartNoticeSubmit}
+                      loading={actionLoading}
+                      disabled={actionLoading}
+                      style={styles.halfBtn}
+                    />
+                  </View>
+                </View>
+              </TouchableWithoutFeedback>
+            </View>
+          </TouchableWithoutFeedback>
+        </Modal>
+      ) : null}
+
+      {/* MARK VACATED MODAL */}
+      {vacateModalOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => !actionLoading && setVacateModalOpen(false)}
+        >
+          <TouchableWithoutFeedback
+            onPress={() => !actionLoading && setVacateModalOpen(false)}
+          >
+            <View style={styles.modalBackdrop}>
+              <TouchableWithoutFeedback>
+                <View style={styles.modalCard}>
+                  <Text style={styles.modalTitle}>Mark Tenant Vacated</Text>
+                  <Text style={styles.modalDesc}>
+                    Records move-out date for &quot;{tenant.fullName}&quot;, frees any occupied flat to Vacant, and keeps all rental & payment history intact. The tenant is never deleted.
+                  </Text>
+                  <CustomInput
+                    label="Move-Out Date"
+                    value={vacateDateInput}
+                    onChangeText={setVacateDateInput}
+                    placeholder="YYYY-MM-DD"
+                    maxLength={10}
+                  />
+                  <View style={styles.modalBtnRow}>
+                    <CustomButton
+                      title="Cancel"
+                      variant="outlined"
+                      onPress={() => setVacateModalOpen(false)}
+                      disabled={actionLoading}
+                      style={styles.halfBtn}
+                    />
+                    <CustomButton
+                      title="Mark Vacated"
+                      variant="danger"
+                      onPress={handleConfirmVacated}
+                      loading={actionLoading}
+                      disabled={actionLoading}
+                      style={styles.halfBtn}
+                    />
+                  </View>
+                </View>
+              </TouchableWithoutFeedback>
+            </View>
+          </TouchableWithoutFeedback>
+        </Modal>
+      ) : null}
+
+      {/* ATTACH DOCUMENT MODAL */}
+      {docModalOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => !docBusy && setDocModalOpen(false)}
+        >
+          <TouchableWithoutFeedback
+            onPress={() => !docBusy && setDocModalOpen(false)}
+          >
+            <View style={styles.modalBackdrop}>
+              <TouchableWithoutFeedback>
+                <View style={styles.modalCard}>
+                  <Text style={styles.modalTitle}>Attach Tenant Document</Text>
+                  <Text style={styles.modalDesc}>
+                    Stored privately inside app storage on this Android device (PDF or image, up to 15 MB).
+                  </Text>
+
+                  <Text style={styles.modalSubLabel}>Document Category</Text>
+                  <View style={styles.docTypeWrap}>
+                    {TENANT_DOCUMENT_TYPES.map((typeOption) => {
+                      const sel = docType === typeOption;
+                      return (
+                        <TouchableOpacity
+                          key={typeOption}
+                          style={[
+                            styles.docTypeChip,
+                            sel ? styles.docTypeChipSel : null,
+                          ]}
+                          onPress={() => setDocType(typeOption)}
+                        >
+                          <Text
+                            style={[
+                              styles.docTypeText,
+                              sel ? styles.docTypeTextSel : null,
+                            ]}
+                          >
+                            {typeOption}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <CustomInput
+                    label="Document Title (Optional)"
+                    value={docTitle}
+                    onChangeText={setDocTitle}
+                    placeholder="e.g., Aadhaar Card Copy / Signed Agreement"
+                  />
+
+                  {docPermissionPrompt ? (
+                    <View style={styles.permBox}>
+                      <Text style={styles.permText}>{docPermissionPrompt}</Text>
+                      <CustomButton
+                        title="Open Android Settings"
+                        variant="outlined"
+                        onPress={openPhotoPermissionsSettings}
+                      />
+                    </View>
+                  ) : null}
+
+                  <CustomButton
+                    title={docBusy ? 'Attaching...' : 'Choose PDF or Document File'}
+                    variant="primary"
+                    onPress={() => handleAttachDocument('document')}
+                    loading={docBusy}
+                    disabled={docBusy}
+                    fullWidth
+                    style={styles.buttonGap}
+                  />
+                  <View style={styles.modalBtnRow}>
+                    <CustomButton
+                      title="Gallery Image"
+                      variant="outlined"
+                      onPress={() => handleAttachDocument('library')}
+                      disabled={docBusy}
+                      style={styles.halfBtn}
+                    />
+                    <CustomButton
+                      title="Close"
+                      variant="outlined"
+                      onPress={() => setDocModalOpen(false)}
+                      disabled={docBusy}
+                      style={styles.halfBtn}
+                    />
+                  </View>
+                </View>
+              </TouchableWithoutFeedback>
+            </View>
+          </TouchableWithoutFeedback>
+        </Modal>
+      ) : null}
+
       <ConfirmationDialog
         visible={Boolean(confirmAction)}
         title={dialogConfig?.title || 'Confirm'}
@@ -965,7 +1629,12 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
         confirmText={dialogConfig?.confirmText || 'Confirm'}
         confirmVariant={dialogConfig?.confirmVariant || 'danger'}
         loading={actionLoading}
-        onCancel={() => !actionLoading && setConfirmAction(null)}
+        onCancel={() => {
+          if (!actionLoading) {
+            setConfirmAction(null);
+            setDocToDelete(null);
+          }
+        }}
         onConfirm={handleConfirmAction}
       />
     </View>
@@ -973,17 +1642,13 @@ export default function TenantDetailsScreen({ navigation, route, tenant: propTen
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    ...COMPONENT_STYLES.screenContainer,
-  },
+  screen: { ...COMPONENT_STYLES.screenContainer },
   centerWrapper: {
     flex: 1,
     padding: SPACING.LG,
     justifyContent: 'center',
   },
-  scroll: {
-    flex: 1,
-  },
+  scroll: { flex: 1 },
   content: {
     ...COMPONENT_STYLES.screenContentContainer,
     paddingTop: SPACING.LG,
@@ -1008,9 +1673,7 @@ const styles = StyleSheet.create({
     padding: SPACING.MD,
     marginBottom: SPACING.LG,
   },
-  bannerIcon: {
-    marginRight: SPACING.SM,
-  },
+  bannerIcon: { marginRight: SPACING.SM },
   successText: {
     ...TYPOGRAPHY.caption,
     color: COLORS.primaryText,
@@ -1048,10 +1711,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: SPACING.MD,
   },
+  heroAvatarImage: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    borderWidth: 2,
+    borderColor: COLORS.secondaryEmerald,
+  },
   avatarCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: RADIUS.pill,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     backgroundColor: COLORS.primaryNavyLight,
     borderWidth: 1.5,
     borderColor: COLORS.secondaryEmerald,
@@ -1067,16 +1737,25 @@ const styles = StyleSheet.create({
     fontSize: 22,
     lineHeight: 28,
     color: COLORS.white,
+    marginBottom: 4,
+  },
+  heroUnitSubtitle: {
+    ...TYPOGRAPHY.caption,
+    color: '#A7F3D0',
+    fontWeight: '600',
     marginBottom: SPACING.SM,
+  },
+  heroPhotoMissing: {
+    ...TYPOGRAPHY.caption,
+    color: '#FDE68A',
+    marginTop: SPACING.SM,
   },
   contactRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: SPACING.XS,
   },
-  contactIcon: {
-    marginRight: SPACING.SM,
-  },
+  contactIcon: { marginRight: SPACING.SM },
   contactText: {
     ...TYPOGRAPHY.body,
     color: '#E2E8F0',
@@ -1085,9 +1764,7 @@ const styles = StyleSheet.create({
     ...COMPONENT_STYLES.whiteCard,
     marginBottom: SPACING.XXL,
   },
-  sectionGap: {
-    marginBottom: SPACING.XXL,
-  },
+  sectionGap: { marginBottom: SPACING.XXL },
   detailRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1095,18 +1772,12 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.SM,
     gap: SPACING.MD,
   },
-  rowDivider: {
-    height: 1,
-    backgroundColor: COLORS.divider,
-  },
+  rowDivider: { height: 1, backgroundColor: COLORS.divider },
   historyRowBorder: {
     borderBottomWidth: 1,
     borderBottomColor: COLORS.divider,
   },
-  detailLabel: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.secondaryText,
-  },
+  detailLabel: { ...TYPOGRAPHY.caption, color: COLORS.secondaryText },
   detailValue: {
     ...TYPOGRAPHY.body,
     fontWeight: '600',
@@ -1118,11 +1789,55 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.financialCompact,
     color: COLORS.primaryNavy,
   },
-  depositTop: {
+  rentalHistoryItem: {
+    paddingVertical: SPACING.SM + 2,
+    gap: 2,
+  },
+  rentalHistoryTop: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.SM,
+  },
+  docPrivacyBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: COLORS.primaryNavySoft,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    marginBottom: SPACING.MD,
+  },
+  docPrivacyText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.primaryNavy,
+    flex: 1,
+    lineHeight: 17,
+  },
+  docRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: SPACING.SM + 2,
     gap: SPACING.MD,
   },
+  docActions: { flexDirection: 'row', gap: SPACING.SM },
+  docIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  missingFileText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.warning,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  depositTop: { flexDirection: 'row', alignItems: 'center', gap: SPACING.MD },
   depositIconBox: {
     width: 40,
     height: 40,
@@ -1131,30 +1846,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  depositCopy: {
-    flex: 1,
-  },
+  depositCopy: { flex: 1 },
   depositTitle: {
     ...TYPOGRAPHY.financialAmount,
     fontSize: 18,
     color: COLORS.primaryNavy,
   },
-  depositCaption: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.secondaryText,
-  },
-  inlineNotice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  inlineNoticeIcon: {
-    marginRight: SPACING.SM,
-  },
-  inlineNoticeText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.secondaryText,
-    flex: 1,
-  },
+  depositCaption: { ...TYPOGRAPHY.caption, color: COLORS.secondaryText },
+  inlineNotice: { flexDirection: 'row', alignItems: 'center' },
+  inlineNoticeIcon: { marginRight: SPACING.SM },
+  inlineNoticeText: { ...TYPOGRAPHY.caption, color: COLORS.secondaryText, flex: 1 },
   paymentRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1162,27 +1863,30 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.SM,
     gap: SPACING.MD,
   },
-  historyCopy: {
-    flex: 1,
+  historyCopy: { flex: 1 },
+  paymentMonth: { ...TYPOGRAPHY.cardTitle, fontSize: 14 },
+  paymentDate: { ...TYPOGRAPHY.caption, color: COLORS.secondaryText },
+  paymentRight: { alignItems: 'flex-end', gap: SPACING.XS },
+  timelineRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingVertical: SPACING.SM + 2,
+    gap: SPACING.MD,
   },
-  paymentMonth: {
-    ...TYPOGRAPHY.cardTitle,
-    fontSize: 14,
+  timelineDotBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
   },
-  paymentDate: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.secondaryText,
-  },
-  paymentRight: {
-    alignItems: 'flex-end',
-    gap: SPACING.XS,
-  },
-  buttonGap: {
-    marginBottom: SPACING.MD,
-  },
-  deleteOutlineText: {
-    color: COLORS.error,
-  },
+  timelineDate: { ...TYPOGRAPHY.caption, color: COLORS.secondaryText, fontSize: 11 },
+  buttonGap: { marginBottom: SPACING.MD },
+  deleteOutlineText: { color: COLORS.error },
   maintHistoryRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1193,7 +1897,66 @@ const styles = StyleSheet.create({
     marginTop: SPACING.SM,
     gap: SPACING.SM,
   },
-  maintAllBtn: {
-    marginTop: SPACING.MD,
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: SPACING.XL,
   },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: COLORS.white,
+    borderRadius: RADIUS.container,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.XL,
+    ...SHADOWS.floating,
+  },
+  modalTitle: {
+    ...TYPOGRAPHY.sectionHeading,
+    color: COLORS.primaryNavy,
+    marginBottom: SPACING.XS,
+  },
+  modalDesc: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondaryText,
+    marginBottom: SPACING.MD,
+    lineHeight: 18,
+  },
+  modalSubLabel: {
+    ...COMPONENT_STYLES.inputLabel,
+    marginBottom: SPACING.XS,
+  },
+  docTypeWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.SM,
+    marginBottom: SPACING.MD,
+  },
+  docTypeChip: {
+    paddingVertical: 5,
+    paddingHorizontal: SPACING.MD,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  docTypeChipSel: {
+    backgroundColor: COLORS.primaryNavy,
+    borderColor: COLORS.primaryNavy,
+  },
+  docTypeText: { ...TYPOGRAPHY.caption, color: COLORS.primaryText, fontWeight: '600' },
+  docTypeTextSel: { color: COLORS.white },
+  permBox: {
+    backgroundColor: COLORS.warningSoft,
+    borderRadius: RADIUS.md,
+    padding: SPACING.MD,
+    gap: SPACING.SM,
+    marginBottom: SPACING.MD,
+  },
+  permText: { ...TYPOGRAPHY.caption, color: COLORS.warning, fontWeight: '600' },
+  modalBtnRow: { flexDirection: 'row', gap: SPACING.MD, marginTop: SPACING.XS },
+  halfBtn: { flex: 1 },
 });
